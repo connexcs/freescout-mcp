@@ -21,6 +21,11 @@
   write tools are enabled (`mcp:read offline_access` otherwise). Existing connections must
   disconnect and reconnect once to obtain the new scope.
 
+### Security
+
+- Upgraded `mcp/sdk` from 0.8.1 to 0.9.0 to clear advisory GHSA-f4rf-6ghj-mhr6 (SDK OAuth
+  middleware endpoints bypass request body limits), which failed `composer audit` in CI.
+
 ## 1.0.0 — 2026-09-01
 
 First stable release.
