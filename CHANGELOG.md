@@ -14,6 +14,12 @@
   entries are keyed by `host:port`, so emitting one entry per DNS answer made the AAAA record
   replace the A record rather than adding a fallback. All addresses are now passed in a single
   comma-separated entry.
+- OAuth: write tools are now reachable by OAuth connectors. The 401 `WWW-Authenticate`
+  challenge hard-coded `scope="mcp:read"`, and MCP clients request the challenge scope
+  verbatim, so every OAuth token lacked `mcp:write` and write tools were never listed even
+  with them enabled. The challenge now advertises `mcp:read mcp:write offline_access` when
+  write tools are enabled (`mcp:read offline_access` otherwise). Existing connections must
+  disconnect and reconnect once to obtain the new scope.
 
 ## 1.0.0 — 2026-09-01
 
