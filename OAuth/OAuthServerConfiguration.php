@@ -46,13 +46,12 @@ final class OAuthServerConfiguration
     /**
      * Scope advertised in the WWW-Authenticate challenge. MCP clients request
      * this scope verbatim, so it must include mcp:write when write tools are
-     * enabled or connectors are only ever granted read access.
+     * enabled or connectors are only ever granted read access. offline_access
+     * is deliberately excluded: it is not a resource permission.
      */
     public function challengeScope(bool $writeToolsEnabled): string
     {
-        return implode(' ', $writeToolsEnabled
-            ? ['mcp:read', 'mcp:write', 'offline_access']
-            : ['mcp:read', 'offline_access']);
+        return $writeToolsEnabled ? 'mcp:read mcp:write' : 'mcp:read';
     }
 
     /** @return array<string, mixed> */

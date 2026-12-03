@@ -11,17 +11,19 @@ final class OAuthServerConfigurationTest extends TestCase
     {
         $config = new OAuthServerConfiguration();
 
-        self::assertSame('mcp:read mcp:write offline_access', $config->challengeScope(true));
-        self::assertSame('mcp:read offline_access', $config->challengeScope(false));
+        self::assertSame('mcp:read mcp:write', $config->challengeScope(true));
+        self::assertSame('mcp:read', $config->challengeScope(false));
     }
 
-    public function testChallengeScopesAreAllSupported(): void
+    public function testChallengeScopesAreResourceScopesOnly(): void
     {
         $config = new OAuthServerConfiguration();
+        $resourceScopes = ['mcp:read', 'mcp:write'];
 
         foreach ([true, false] as $enabled) {
             $scopes = explode(' ', $config->challengeScope($enabled));
-            self::assertSame([], array_diff($scopes, $config->supportedScopes()));
+            self::assertSame([], array_diff($scopes, $resourceScopes));
+            self::assertNotContains('offline_access', $scopes);
         }
     }
 }

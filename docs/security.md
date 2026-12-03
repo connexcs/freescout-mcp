@@ -38,7 +38,7 @@ Every request validates `Host` against `APP_URL` plus `MCP_SERVER_ALLOWED_HOSTS`
 - Failed authentication is limited by source IP, defaulting to 30 attempts per minute.
 - Authenticated traffic is limited by token ID, defaulting to 120 requests per minute.
 - Rejections return JSON-RPC-shaped errors with `Cache-Control: no-store`.
-- `401` responses include a Bearer challenge, protected-resource metadata URL, and minimum read scope, but never disclose whether a selector, secret, user, expiry, revocation, or policy check failed.
+- `401` responses include a Bearer challenge, protected-resource metadata URL, and the scope clients should request (`mcp:read`, plus `mcp:write` when write tools are enabled), but never disclose whether a selector, secret, user, expiry, revocation, or policy check failed.
 - The request context is cleared at the beginning of every request.
 - Last-used metadata is updated at most every five minutes to avoid a write on every tool call.
 - Request bodies and encoded tool results are independently capped by `MCP_SERVER_MAX_BODY_BYTES` and `MCP_SERVER_MAX_TOOL_OUTPUT_BYTES`, both 1 MiB by default.
