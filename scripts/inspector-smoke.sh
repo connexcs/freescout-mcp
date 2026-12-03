@@ -47,6 +47,9 @@ if [[ $inspector_status -eq 0 ]]; then
     printf 'MCP Inspector 2.4.0 completed the modern stateless tools/list probe.\n'
 elif [[ "$inspector_output" == *'params._meta'* ]]; then
     printf 'MCP Inspector 2.4.0 sent its legacy initialization flow; the modern-only endpoint rejected the missing params._meta as expected.\n'
+elif [[ "$inspector_output" == *'\"code\":-32022'* && "$inspector_output" == *'\"supported\":[\"2026-07-28\"]'* ]]; then
+    # mcp/sdk >= 0.9 rejects the legacy initialize request's protocol version before checking params._meta.
+    printf 'MCP Inspector 2.4.0 sent its legacy initialization flow; the modern-only endpoint rejected its protocol version as expected.\n'
 else
     printf '%s\n' "$inspector_output" >&2
     exit "$inspector_status"
