@@ -4,15 +4,18 @@ namespace Modules\McpServer\Http;
 
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Modules\McpServer\Mutations\MutationPolicy;
 use Modules\McpServer\OAuth\OAuthServerConfiguration;
 
 final class McpErrorResponseFactory
 {
     private $oauth;
+    private $mutations;
 
-    public function __construct(OAuthServerConfiguration $oauth)
+    public function __construct(OAuthServerConfiguration $oauth, MutationPolicy $mutations)
     {
         $this->oauth = $oauth;
+        $this->mutations = $mutations;
     }
 
     public function unauthorized(Request $request, bool $invalidToken = true): Response
@@ -22,7 +25,8 @@ final class McpErrorResponseFactory
             $challenge .= ', error="invalid_token"';
         }
         if ($this->oauth->enabled()) {
-            $challenge .= ', resource_metadata="'.$this->oauth->protectedResourceMetadataUrl().'", scope="mcp:read"';
+            $challenge .= ', resource_metadata="'.$this->oauth->protectedResourceMetadataUrl().'", scope="'
+                .$this->oauth->challengeScope($this->mutations->enabled()).'"';
         }
 
         return $this->jsonRpc($request, 401, -32001, 'Unauthorized', [

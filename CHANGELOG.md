@@ -14,6 +14,17 @@
   entries are keyed by `host:port`, so emitting one entry per DNS answer made the AAAA record
   replace the A record rather than adding a fallback. All addresses are now passed in a single
   comma-separated entry.
+- OAuth: write tools are now reachable by OAuth connectors. The 401 `WWW-Authenticate`
+  challenge hard-coded `scope="mcp:read"`, and MCP clients request the challenge scope
+  verbatim, so every OAuth token lacked `mcp:write` and write tools were never listed even
+  with them enabled. The challenge now advertises `mcp:read mcp:write` when write tools are
+  enabled (`mcp:read` otherwise). Existing connections must
+  disconnect and reconnect once to obtain the new scope.
+
+### Security
+
+- Upgraded `mcp/sdk` from 0.8.1 to 0.9.0 to clear advisory GHSA-f4rf-6ghj-mhr6 (SDK OAuth
+  middleware endpoints bypass request body limits), which failed `composer audit` in CI.
 
 ## 1.0.0 — 2026-09-01
 
