@@ -82,21 +82,18 @@ final class Upgrader
      */
     public function upgrade(Release $release, callable $log): array
     {
-        $installed = $this->installedVersion();
-        if (version_compare($release->version, $installed, '<=')) {
-            throw new UpgradeException('Version '.$installed.' is installed; '.$release->version.' is not newer. Nothing to do.');
-        }
-
         $this->preflight();
 
         $lock = new UpgradeLock($this->lockPath);
         $lock->acquire();
+        $preserveWork = false;
         $jobDir = $this->workDir.'/'.date('YmdHis').'-'.bin2hex(random_bytes(4));
 
         try {
+            $this->recoverInterruptedSwap();
             $installed = $this->installedVersion();
             if (version_compare($release->version, $installed, '<=')) {
-                throw new UpgradeException('The release is no longer newer than installed version '.$installed.'.');
+                throw new UpgradeException('The release is not newer than installed version '.$installed.'.');
             }
             if (!@mkdir($jobDir, 0700, true) && !is_dir($jobDir)) {
                 throw new UpgradeException('Cannot create the work directory '.$this->workDir.'.');
@@ -118,50 +115,68 @@ final class Upgrader
             }
             $backup = $this->backupDir.'/McpServer-'.$installed.'-'.date('YmdHis');
 
+            // Probe the real host/filesystem before recording intent or touching live files.
+            mkdir($jobDir.'/probe-a'); mkdir($jobDir.'/probe-b');
+            DirectoryExchange::swap($jobDir.'/probe-a', $jobDir.'/probe-b');
+            $this->writeJournal(['module' => $this->moduleDir, 'staged' => $staged, 'from' => $installed, 'to' => $release->version]);
             $lock->setPhase('swap');
-            if (!@rename($this->moduleDir, $backup)) {
-                throw new UpgradeException('Cannot move the current module aside; nothing was changed.');
-            }
-            if (!@rename($staged, $this->moduleDir)) {
-                if (!@rename($backup, $this->moduleDir)) {
-                    throw new UpgradeException('ROLLBACK FAILED: restore '.$backup.' to '.$this->moduleDir.' by hand.');
-                }
-                throw new UpgradeException('Cannot move the new module into place; the old one was restored.');
-            }
-            $log('Swapped Modules/McpServer to '.$release->version.' (previous version kept at '.$backup.').');
-
             try {
+                DirectoryExchange::swap($this->moduleDir, $staged);
+                $log('Swapped Modules/McpServer to '.$release->version.'.');
                 $this->artisan(['migrate', '--force'], 300);
                 $log('Migrations applied.');
                 $this->artisan(['freescout:clear-cache'], 120);
                 $log('Cache cleared.');
-            } catch (UpgradeException $e) {
-                $this->rollback($backup, $jobDir, $log);
-
-                throw new UpgradeException(
-                    $e->getMessage().' Rolled back to '.$installed.'. The database was not rolled back; the migrations are additive.',
-                    0,
-                    $e
-                );
+            } catch (\Throwable $e) {
+                $this->recoverInterruptedSwap();
+                try { $this->artisan(['freescout:clear-cache'], 120); } catch (\Throwable $ignored) {}
+                throw new UpgradeException('Upgrade failed ('.get_class($e).'): '.$e->getMessage().' Rolled back to '.$installed.'. The database was not rolled back.', 0, $e);
             }
-
+            // Successful migrations are the commit point. The journal is removed before
+            // archiving the old tree, so recovery never mistakes a completed update for one in flight.
+            $this->clearJournal();
+            $preserveWork = true;
+            if (!@rename($staged, $backup)) {
+                throw new UpgradeException('Upgrade completed, but cannot archive the old tree at '.$staged.'.');
+            }
+            $preserveWork = false;
             $lock->setPhase('done');
             $this->pruneBackups();
 
             return ['from' => $installed, 'to' => $release->version, 'backup' => $backup];
         } finally {
             $lock->release();
-            $this->removeTree($jobDir, $this->workDir);
+            if (!$preserveWork && !is_file($this->lockPath.'.journal')) { $this->removeTree($jobDir, $this->workDir); }
         }
+    }
+
+    /** Explicit operator recovery does not contact GitHub or require a newer release. */
+    public function recover(): void
+    {
+        $this->preflight();
+        $lock = new UpgradeLock($this->lockPath);
+        $lock->acquire();
+        try {
+            $this->recoverInterruptedSwap();
+            $this->artisan(['freescout:clear-cache'], 120);
+        } finally { $lock->release(); }
     }
 
     private function preflight(): void
     {
-        if (basename($this->moduleDir) !== 'McpServer' || !is_dir($this->moduleDir)) {
+        if (basename($this->moduleDir) !== 'McpServer' || is_link($this->moduleDir) || !is_dir($this->moduleDir)) {
             throw new UpgradeException('This command must run from an installed Modules/McpServer directory.');
         }
         if (!is_writable(dirname($this->moduleDir)) || !is_writable($this->moduleDir)) {
             throw new UpgradeException('Modules/ is not writable by this user. Run the command as the account that owns the FreeScout files.');
+        }
+        foreach ([$this->workDir, $this->backupDir] as $directory) {
+            if (is_link($directory) || (!is_dir($directory) && !@mkdir($directory, 0700, true))) {
+                throw new UpgradeException('Cannot create a concrete upgrade directory: '.$directory);
+            }
+            if (stat($directory)['dev'] !== stat($this->moduleDir)['dev']) {
+                throw new UpgradeException('Atomic upgrades require staging and backups on the same filesystem as Modules/McpServer; use a manual upgrade.');
+            }
         }
         if (!is_file($this->artisan)) {
             throw new UpgradeException('Cannot find artisan at '.$this->artisan.'.');
@@ -179,21 +194,45 @@ final class Upgrader
         }
     }
 
-    /** @param callable(string): void $log */
-    private function rollback(string $backup, string $jobDir, callable $log): void
+    private function writeJournal(array $state): void
     {
-        $log('Failure after the swap; restoring the previous module ...');
-        @rename($this->moduleDir, $jobDir.'/failed');
-        if (!@rename($backup, $this->moduleDir)) {
-            throw new UpgradeException('ROLLBACK FAILED: restore '.$backup.' to '.$this->moduleDir.' by hand.');
+        $path = $this->lockPath.'.journal';
+        $temporary = $path.'.'.bin2hex(random_bytes(8));
+        $json = json_encode($state, JSON_THROW_ON_ERROR);
+        if (@file_put_contents($temporary, $json, LOCK_EX) !== strlen($json) || !@rename($temporary, $path)) {
+            @unlink($temporary);
+            throw new UpgradeException('Cannot persist the upgrade recovery journal.');
         }
+    }
 
-        try {
-            $this->artisan(['freescout:clear-cache'], 120);
-        } catch (UpgradeException $e) {
-            $log('Warning: clearing the cache after the rollback failed; run php artisan freescout:clear-cache.');
+    private function clearJournal(): void
+    {
+        if (is_file($this->lockPath.'.journal') && !@unlink($this->lockPath.'.journal')) {
+            throw new UpgradeException('Cannot clear the upgrade recovery journal.');
         }
-        $log('Previous module restored.');
+    }
+
+    /** Called under the stable exclusive lock, before version checks or another swap. */
+    private function recoverInterruptedSwap(): void
+    {
+        $path = $this->lockPath.'.journal';
+        if (!is_file($path)) { return; }
+        $state = json_decode((string) file_get_contents($path), true);
+        $staged = is_array($state) ? ($state['staged'] ?? '') : '';
+        $work = realpath($this->workDir);
+        $real = is_string($staged) ? realpath($staged) : false;
+        if (!is_array($state) || ($state['module'] ?? '') !== $this->moduleDir || !$work || !$real
+            || is_link($staged) || strpos($real.'/', $work.'/') !== 0 || !isset($state['from'], $state['to'])) {
+            throw new UpgradeException('Invalid recovery journal; operator recovery is required.');
+        }
+        $liveVersion = $this->installedVersion();
+        $manifest = json_decode((string) file_get_contents($staged.'/module.json'), true);
+        if ($liveVersion === $state['to'] && ($manifest['version'] ?? '') === $state['from']) {
+            DirectoryExchange::swap($this->moduleDir, $staged);
+        } elseif ($liveVersion !== $state['from'] || ($manifest['version'] ?? '') !== $state['to']) {
+            throw new UpgradeException('Recovery versions do not match; operator recovery is required.');
+        }
+        $this->clearJournal();
     }
 
     private function matchOwnership(string $path, string $reference): void
@@ -235,6 +274,11 @@ final class Upgrader
     /** Deletes $path only if it is inside $root; symlinks are unlinked, never followed. */
     private function removeTree(string $path, string $root): void
     {
+        if (is_link($path)) {
+            $parent = realpath(dirname($path)); $rootPath = realpath($root);
+            if ($parent && $rootPath && strpos($parent.'/', $rootPath.'/') === 0) { @unlink($path); }
+            return;
+        }
         $real = realpath($path);
         $realRoot = realpath($root);
         if ($real === false || $realRoot === false || $real === $realRoot || strpos($real.'/', $realRoot.'/') !== 0) {

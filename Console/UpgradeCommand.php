@@ -14,6 +14,7 @@ use Modules\McpServer\Upgrade\Upgrader;
 final class UpgradeCommand extends Command
 {
     protected $signature = 'mcpserver:upgrade
+        {--recover : Restore the previous module after an interrupted upgrade, without contacting GitHub}
         {--check : Only report the installed and the latest published version}
         {--yes : Do not ask for confirmation}';
 
@@ -43,6 +44,11 @@ final class UpgradeCommand extends Command
         );
 
         try {
+            if ($this->option('recover')) {
+                $upgrader->recover();
+                $this->info('Recovery complete. Database migrations are not rolled back.');
+                return 0;
+            }
             $state = $upgrader->check();
             $latest = $state['latest'];
 

@@ -74,6 +74,7 @@ final class UpgradeLock
     /** True only while a live process holds the lock in the swap phase. */
     public static function isSwapping(string $path, ?int $now = null): bool
     {
+        if (is_file($path.'.journal')) { return true; }
         if (!is_file($path)) {
             return false;
         }

@@ -95,3 +95,21 @@ Migrations preserve existing personal tokens, OAuth connections, idempotency row
 ## Uninstall
 
 Deactivate the module before removing its directory. Removing the code does not automatically delete MCP database tables. Retaining them permits later reinstallation without losing token metadata or audits; remove them only under an explicit data-retention decision and after a backup.
+
+### Atomic upgrade requirements and interruption recovery
+
+Automated upgrades require Linux `renameat2(RENAME_EXCHANGE)`, Python 3 with ctypes,
+and PHP `proc_open`. Staging, backups and Modules must be on the same filesystem.
+The helper probes exchange support before changing live files. Unsupported hosts
+receive an error and must use the manual installation procedure. The live module
+must be a concrete directory, not a symlink.
+
+The directory exchange leaves both names present, including after process death.
+An intent journal is written before exchange. While that journal exists, `/mcp`
+returns 503 even after the worker exits. Run `php artisan mcpserver:upgrade --recover`
+to restore the previous directory under the upgrade lock and clear application
+caches, without contacting GitHub. A subsequent upgrade also recovers first.
+Do not delete the journal or staging tree manually: they identify the old version.
+Database migrations are additive and are never reversed by directory recovery.
+The journal protects against process interruption; filesystem durability after
+power loss depends on the host filesystem and its storage guarantees.
