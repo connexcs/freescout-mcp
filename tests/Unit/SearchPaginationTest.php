@@ -58,6 +58,6 @@ final class SearchPaginationTest extends TestCase
 
     public static function invalidArguments(): array
     {
-        return [[['page' => 1, 'cursor' => '']], [['page' => 0]], [['page' => PHP_INT_MAX, 'limit' => 100]], [['assignee' => 'any', 'assignee_id' => 1]], [['assignee' => 'user']], [['state' => 'draft']]];
+        return [[['page' => 1, 'cursor' => '']], [['page' => 0]], [['page' => PHP_INT_MAX, 'limit' => 100]], [['assignee' => 'any', 'assignee_id' => 1]], [['assignee' => 'user']], [['state' => 'draft']], [['created_since' => null]], [['updated_since' => null]], [['assignee' => null]], [['state' => null]]];
     }
 }

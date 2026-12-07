@@ -53,18 +53,18 @@ final class ReadToolService
         foreach (['mailbox_id', 'customer_id', 'assignee_id'] as $name) { if (isset($arguments[$name])) { $filters[$name] = $this->positiveId($arguments, $name); } }
         if (isset($arguments['status'])) { $filters['status'] = $this->status($arguments['status']); }
         if (isset($arguments['tag'])) { $filters['tag'] = $this->shortString($arguments, 'tag', 191); }
-        if (isset($arguments['assignee'])) {
+        if (array_key_exists('assignee', $arguments)) {
             if (!in_array($arguments['assignee'], ['any', 'unassigned', 'user'], true)) { throw new ToolCallException('Invalid assignee mode.'); }
             if (('user' === $arguments['assignee']) !== isset($arguments['assignee_id'])) { throw new ToolCallException('assignee_id is required only with assignee=user.'); }
             $filters['assignee'] = $arguments['assignee'];
         }
-        if (isset($arguments['state'])) {
+        if (array_key_exists('state', $arguments)) {
             if (!in_array($arguments['state'], ['published', 'deleted'], true)) { throw new ToolCallException('Invalid state.'); }
             $filters['state'] = $arguments['state'];
         }
         $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
         foreach (['created_since', 'updated_since'] as $name) {
-            if (isset($arguments[$name])) { $filters[$name] = SearchSince::parse($arguments[$name], $now); }
+            if (array_key_exists($name, $arguments)) { $filters[$name] = SearchSince::parse($arguments[$name], $now); }
         }
         if (array_key_exists('page', $arguments)) {
             if (array_key_exists('cursor', $arguments)) { throw new ToolCallException('page and cursor cannot be combined.'); }
