@@ -313,9 +313,10 @@ final class FreeScoutMutationRepository implements MutationRepository
             // Every MCP tag edit locks the conversation before reading its current assignments.
             $conversation = $this->authorizedConversation($ticketId);
             if (!$this->tagsAvailable()) { throw new ToolCallException('Tags module is unavailable.'); }
+            $existingTags = $this->tagsByNormalizedName($normalized);
             $tagIds = [];
             foreach ($normalized as $name) {
-                $existing = \DB::table('tags')->whereRaw('LOWER(name) = ?', [mb_strtolower($name, 'UTF-8')])->orderBy('id')->first();
+                $existing = $existingTags[\Modules\McpServer\Support\TagEdit::key($name)] ?? null;
                 if (!$existing) {
                     if ('remove' === $action) { continue; }
                     if (!$createMissing) { throw new ToolCallException('Unknown tag: '.$name.'.'); }
@@ -360,6 +361,24 @@ final class FreeScoutMutationRepository implements MutationRepository
                 })->all(),
             ];
         });
+    }
+
+    /** Match using the same Unicode normalization as validation, independent of DB collation. */
+    private function tagsByNormalizedName(array $names): array
+    {
+        $wanted = [];
+        foreach ($names as $name) { $wanted[\Modules\McpServer\Support\TagEdit::key($name)] = true; }
+        $found = []; $after = 0;
+        while ($wanted) {
+            $rows = \DB::table('tags')->where('id', '>', $after)->orderBy('id')->limit(200)->get(['id', 'name']);
+            foreach ($rows as $row) {
+                $key = \Modules\McpServer\Support\TagEdit::key((string) $row->name);
+                if (isset($wanted[$key])) { $found[$key] = $row; unset($wanted[$key]); }
+                $after = (int) $row->id;
+            }
+            if (count($rows) < 200) { break; }
+        }
+        return $found;
     }
 
     private function scheduleCustomerVisibleDelivery($conversation, $thread, bool $created): void

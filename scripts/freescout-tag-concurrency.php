@@ -98,8 +98,8 @@ $race = static function (array $operations, string $lockTable) {
 
 $race([[1, 'alpha', 0], [1, 'beta', 0]], 'conversations');
 if (2 !== \DB::table('conversation_tag')->where('conversation_id', 1)->count()) { throw new \RuntimeException('Concurrent incremental edits lost an assignment.'); }
-$race([[1, 'Concurrent name', 1], [2, 'CONCURRENT NAME', 1]], 'mcpserver_tag_locks');
-$created = \DB::table('tags')->whereRaw('LOWER(name) = ?', ['concurrent name'])->get();
+$race([[1, 'Älpha concurrent', 1], [2, 'älPHA CONCURRENT', 1]], 'mcpserver_tag_locks');
+$created = \DB::table('tags')->whereRaw('LOWER(name) = ?', ['älpha concurrent'])->get();
 if (1 !== count($created) || 2 !== (int) $created[0]->counter || 2 !== \DB::table('conversation_tag')->where('tag_id', $created[0]->id)->count()) {
     throw new \RuntimeException('Concurrent global creation duplicated a tag or lost an assignment.');
 }

@@ -25,6 +25,8 @@ final class TagEditTest extends TestCase
     {
         self::assertSame(['VIP', 'priority'], TagEdit::names([' vip ', 'VIP', 'priority'], 'add'));
         self::assertSame([], TagEdit::names([], 'replace'));
+        self::assertSame(['älPHA'], TagEdit::names(['Älpha', 'älPHA'], 'add'));
+        self::assertSame(TagEdit::key('Älpha'), TagEdit::key('älPHA'));
     }
 
     public function testServicePreservesOptionsInFingerprintAndRedactsNames(): void

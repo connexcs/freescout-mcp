@@ -18,10 +18,12 @@ final class TagEdit
                 throw new ToolCallException('tags contains an invalid tag name.');
             }
             $name = trim($tag);
-            $normalized[mb_strtolower($name, 'UTF-8')] = $name;
+            $normalized[self::key($name)] = $name;
         }
         return array_values($normalized);
     }
+
+    public static function key(string $name): string { return mb_strtolower(trim($name), 'UTF-8'); }
 
     public static function ids(array $current, array $requested, string $action): array
     {

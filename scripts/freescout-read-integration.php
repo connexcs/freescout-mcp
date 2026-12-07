@@ -275,6 +275,15 @@ try {
     throw new \RuntimeException('Disabled tag creation was allowed.');
 } catch (\Mcp\Exception\ToolCallException $expected) {}
 $setUser($userA);
+$unicodeTag = \DB::table('tags')->insertGetId(['name' => 'Älpha', 'counter' => 1]);
+\DB::table('conversation_tag')->insert(['conversation_id' => $ticketA, 'tag_id' => $unicodeTag]);
+$unicodeEdit = $mutationTools->setTicketTags(['ticket_id' => $ticketLimited, 'tags' => ['älPHA'], 'action' => 'add', 'idempotency_key' => 'unicode-tag-001']);
+if (!in_array($unicodeTag, array_column($unicodeEdit['tags'], 'id'), true)) { throw new \RuntimeException('Unicode case variant did not resolve an existing tag.'); }
+$setUser($admin); config(['mcpserver.tag_creation_enabled' => true]);
+$mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Ömega'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'unicode-tag-002']);
+$mutationTools->setTicketTags(['ticket_id' => $ticketLimited, 'tags' => ['öMEGA'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'unicode-tag-003']);
+if (1 !== \DB::table('tags')->whereIn('name', ['Ömega', 'öMEGA'])->count()) { throw new \RuntimeException('Unicode creation duplicated a tag.'); }
+$setUser($userA);
 $cleared = $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => [], 'idempotency_key' => 'tag-integration-008']);
 if ([] !== $cleared['tags']) { throw new \RuntimeException('Empty replacement did not clear tags.'); }
 foreach ($readTools->searchTags([])['items'] as $tag) {
