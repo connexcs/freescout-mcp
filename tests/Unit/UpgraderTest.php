@@ -95,6 +95,52 @@ final class UpgraderTest extends TestCase
         return json_decode(file_get_contents($this->module.'/module.json'), true)['version'];
     }
 
+    public function testInterruptedExchangeCanBeRecoveredBeforeOrAfterTheSyscall(): void
+    {
+        foreach ([false, true] as $swapped) {
+            $staged = $this->root.'/storage/app/mcpserver/upgrade/interrupted/McpServer';
+            if (!is_dir($staged.'/vendor')) { mkdir($staged.'/vendor', 0775, true); }
+            file_put_contents($staged.'/module.json', json_encode(['alias' => 'mcpserver', 'version' => '1.2.0']));
+            file_put_contents($staged.'/vendor/autoload.php', '<?php');
+            $journal = $this->root.'/storage/framework/mcpserver-upgrade.lock.journal';
+            if (!is_dir(dirname($journal))) { mkdir(dirname($journal), 0775, true); }
+            file_put_contents($journal, json_encode(['module' => $this->module, 'staged' => $staged, 'from' => '1.1.0', 'to' => '1.2.0']));
+            if ($swapped) { \Modules\McpServer\Upgrade\DirectoryExchange::swap($this->module, $staged); }
+            self::assertTrue(UpgradeLock::isSwapping(substr($journal, 0, -8)));
+            // A new upgrader instance models restart after the original process died.
+            $this->upgrader()->recover();
+            self::assertSame('1.1.0', $this->installedVersionOnDisk());
+            self::assertFileExists($this->module.'/old-marker.txt');
+            self::assertFileDoesNotExist($journal);
+        }
+    }
+
+    public function testLiveSymlinkIsRejectedBeforeChangingAnything(): void
+    {
+        $target = $this->root.'/original';
+        rename($this->module, $target);
+        symlink($target, $this->module);
+        try {
+            $this->upgrader()->upgrade($this->release, $this->log());
+            self::fail('Expected live symlink rejection.');
+        } catch (UpgradeException $exception) {
+            self::assertStringContainsString('installed Modules/McpServer directory', $exception->getMessage());
+        }
+        self::assertFileExists($target.'/old-marker.txt');
+    }
+
+    public function testCleanupUnlinksTopLevelSymlinkWithoutFollowingItsTarget(): void
+    {
+        $root = $this->root.'/storage/app/mcpserver/backups';
+        mkdir($root, 0775, true);
+        mkdir($root.'/target'); file_put_contents($root.'/target/keep', 'keep');
+        symlink($root.'/target', $root.'/McpServer-link');
+        $method = new \ReflectionMethod(Upgrader::class, 'removeTree');
+        $method->invoke($this->upgrader(), $root.'/McpServer-link', $root);
+        self::assertFalse(is_link($root.'/McpServer-link'));
+        self::assertFileExists($root.'/target/keep');
+    }
+
     public function testCheckReportsAnAvailableUpdate(): void
     {
         $state = $this->upgrader()->check();

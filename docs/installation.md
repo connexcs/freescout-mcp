@@ -15,7 +15,7 @@ The release ZIP already contains production Composer dependencies. Do not run Co
 Download `McpServer-<version>.zip` and `McpServer-<version>.zip.sha256` from the repository's GitHub Releases page and verify the archive before use:
 
 ```bash
-sha256sum -c McpServer-<version>.zip.sha256
+sha256sum -c McpServer-1.1.0.zip.sha256
 ```
 
 The archive contains one top-level `McpServer` directory. For a FreeScout installation at `/var/www/html`:
@@ -103,3 +103,20 @@ Deactivate the module before removing its directory. Removing the code does not 
 Queued/running updates remain busy regardless of age. If a worker dies, an operator
 must confirm the job has been cancelled and no upgrade process holds the lock before
 resetting `storage/app/mcpserver/upgrade-status.json`. Do not reset a delayed live job.
+### Atomic upgrade requirements and interruption recovery
+
+Automated upgrades require Linux `renameat2(RENAME_EXCHANGE)`, Python 3 with ctypes,
+and PHP `proc_open`. Staging, backups and Modules must be on the same filesystem.
+The helper probes exchange support before changing live files. Unsupported hosts
+receive an error and must use the manual installation procedure. The live module
+must be a concrete directory, not a symlink.
+
+The directory exchange leaves both names present, including after process death.
+An intent journal is written before exchange. While that journal exists, `/mcp`
+returns 503 even after the worker exits. Run `php artisan mcpserver:upgrade --recover`
+to restore the previous directory under the upgrade lock and clear application
+caches, without contacting GitHub. A subsequent upgrade also recovers first.
+Do not delete the journal or staging tree manually: they identify the old version.
+Database migrations are additive and are never reversed by directory recovery.
+The journal protects against process interruption; filesystem durability after
+power loss depends on the host filesystem and its storage guarantees.
