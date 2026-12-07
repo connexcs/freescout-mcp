@@ -50,10 +50,12 @@ final class UpgradeLock
             return;
         }
 
-        ftruncate($this->handle, 0);
-        rewind($this->handle);
-        fwrite($this->handle, json_encode(['phase' => $phase, 'since' => time(), 'pid' => getmypid()]));
-        fflush($this->handle);
+        $temporary = $this->path.'.phase.'.bin2hex(random_bytes(8));
+        $state = json_encode(['phase' => $phase, 'since' => time(), 'pid' => getmypid()]);
+        if (@file_put_contents($temporary, $state) !== strlen($state) || !@rename($temporary, $this->path.'.phase')) {
+            @unlink($temporary);
+            throw new UpgradeException('Cannot publish the upgrade phase.');
+        }
     }
 
     public function release(): void
@@ -62,10 +64,11 @@ final class UpgradeLock
             return;
         }
 
+        @unlink($this->path.'.phase');
         flock($this->handle, LOCK_UN);
         fclose($this->handle);
         $this->handle = null;
-        @unlink($this->path);
+        // Keep the stable lock inode so waiters cannot acquire different files.
     }
 
     /** True only while a live process holds the lock in the swap phase. */
@@ -81,7 +84,7 @@ final class UpgradeLock
         }
 
         try {
-            $state = json_decode((string) stream_get_contents($handle), true);
+            $state = is_file($path.'.phase') ? json_decode((string) file_get_contents($path.'.phase'), true) : null;
             if (!is_array($state) || ($state['phase'] ?? '') !== 'swap'
                 || (($now ?? time()) - (int) ($state['since'] ?? 0)) > self::SWAP_TTL_SECONDS
             ) {

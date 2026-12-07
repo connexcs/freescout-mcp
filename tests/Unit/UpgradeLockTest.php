@@ -37,7 +37,7 @@ final class UpgradeLockTest extends TestCase
         $again = new UpgradeLock($this->dir.'/lock');
         $again->acquire();
         $again->release();
-        self::assertFileDoesNotExist($this->dir.'/lock');
+        self::assertFileExists($this->dir.'/lock');
     }
 
     public function testIsSwappingOnlyInTheSwapPhaseWhileHeld(): void

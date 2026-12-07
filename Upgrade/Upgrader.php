@@ -94,6 +94,10 @@ final class Upgrader
         $jobDir = $this->workDir.'/'.date('YmdHis').'-'.bin2hex(random_bytes(4));
 
         try {
+            $installed = $this->installedVersion();
+            if (version_compare($release->version, $installed, '<=')) {
+                throw new UpgradeException('The release is no longer newer than installed version '.$installed.'.');
+            }
             if (!@mkdir($jobDir, 0700, true) && !is_dir($jobDir)) {
                 throw new UpgradeException('Cannot create the work directory '.$this->workDir.'.');
             }
@@ -119,7 +123,9 @@ final class Upgrader
                 throw new UpgradeException('Cannot move the current module aside; nothing was changed.');
             }
             if (!@rename($staged, $this->moduleDir)) {
-                @rename($backup, $this->moduleDir);
+                if (!@rename($backup, $this->moduleDir)) {
+                    throw new UpgradeException('ROLLBACK FAILED: restore '.$backup.' to '.$this->moduleDir.' by hand.');
+                }
                 throw new UpgradeException('Cannot move the new module into place; the old one was restored.');
             }
             $log('Swapped Modules/McpServer to '.$release->version.' (previous version kept at '.$backup.').');
