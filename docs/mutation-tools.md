@@ -52,3 +52,35 @@ Published replies and newly created conversations follow FreeScout's normal conv
 `mcpserver_audit_logs` records successful, replayed, denied, validation-failed, and internal-failure outcomes. It stores actor/token identifiers, tool and target identifiers, the idempotency key, an error classification, and safe metadata such as body length, requested status, assignee ID, recipient count, tag count, and whether a customer-visible operation was explicitly confirmed.
 
 Bearer tokens, message bodies, note text, email addresses, tag contents, and unnecessary customer data are not logged. Audit retention is operator-managed; deleting old audit and completed idempotency rows does not affect FreeScout tickets.
+
+### Incremental tag editing and creation
+
+`freescout_set_ticket_tags` retains its default `action: "replace"`; `tags: []`
+explicitly clears all assignments. `action: "add"` or `"remove"` requires 1–50 names
+and preserves unrelated assignments. Names are trimmed and deduplicated case-insensitively.
+Removing an absent or inaccessible name is a no-op; adding/replacing an unknown or
+inaccessible name fails without exposing the global tag catalogue. Use existing
+`freescout_get_ticket_tags` and `freescout_search_tags` for permission-scoped reads;
+responses never include global usage counters.
+
+New global names require all of: `create_missing: true`, an authenticated FreeScout
+administrator, and `MCP_SERVER_TAG_CREATION_ENABLED=true` (default false), in addition
+to the usual write-tool controls and `mcp:write` scope. Conversation update permission
+alone cannot create global tags. No creation flag is needed to edit visible existing
+tags. Creation is supported on the existing compatible Tags schema (name and ID,
+optional counter and timestamps, with defaults for any module-specific columns).
+
+Run the module migrations before enabling creation. Tag edits run in a transaction
+and lock the target conversation before reading assignments; concurrent MCP add/remove
+calls on that ticket read the preceding committed set rather than overwriting it.
+Creation also locks a migration-seeded singleton row to serialize names across tickets
+and avoid duplicate MCP-created tags. Retries reuse the existing idempotency response;
+all writes roll back together on failure. MySQL/MariaDB and PostgreSQL row locks provide
+this serialization; SQLite uses its database write lock. Other integrations that edit
+tags must use compatible locking/uniqueness rules to coordinate with MCP writers.
+Audits contain the action, creation flag and count, never tag names.
+
+Examples: `{"ticket_id":7,"action":"add","tags":["priority"],"idempotency_key":"tag-add-0001"}`;
+`{"ticket_id":7,"action":"remove","tags":["priority"],"idempotency_key":"tag-remove-0001"}`.
+Design reference: [Very Good Plugins tag edits](https://github.com/verygoodplugins/mcp-freescout/blob/63f3226efe286841112e6d3a44e7875127178359/src/freescout-api.ts).
+Native locked edits avoid the reference REST read/replace race.

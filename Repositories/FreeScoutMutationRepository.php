@@ -296,56 +296,70 @@ final class FreeScoutMutationRepository implements MutationRepository
             && \Schema::hasColumn('conversation_tag', 'conversation_id') && \Schema::hasColumn('conversation_tag', 'tag_id');
     }
 
-    public function setTicketTags(int $ticketId, array $tags): array
+    public function setTicketTags(int $ticketId, array $tags, string $action = 'replace', bool $createMissing = false): array
     {
-        $conversation = $this->authorizedConversation($ticketId);
-        if (!$this->tagsAvailable()) {
-            throw new ToolCallException('Tags module is unavailable.');
-        }
-
-        $normalized = [];
-        foreach ($tags as $tag) {
-            $name = trim($tag);
-            if ('' !== $name) {
-                $normalized[mb_strtolower($name)] = $name;
+        return \DB::transaction(function () use ($ticketId, $tags, $action, $createMissing) {
+            // Every MCP tag edit locks the conversation before reading its current assignments.
+            $conversation = $this->authorizedConversation($ticketId);
+            if (!$this->tagsAvailable()) { throw new ToolCallException('Tags module is unavailable.'); }
+            $normalized = \Modules\McpServer\Support\TagEdit::names($tags, $action);
+            if ($createMissing && (!$this->user()->isAdmin() || !config('mcpserver.tag_creation_enabled', false))) {
+                throw new ToolCallException('Global tag creation requires an administrator and MCP_SERVER_TAG_CREATION_ENABLED.');
             }
-        }
-        $normalized = array_values($normalized);
-
-        $tagIds = [];
-        foreach ($normalized as $name) {
-            $existing = \DB::table('tags')->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])->first();
-            if (!$existing || !$this->tagVisibleToUser((int) $existing->id)) {
-                throw new ToolCallException('Unknown tag: '.$name.'.');
+            if ($createMissing) {
+                // A pre-existing singleton row serializes cross-ticket MCP tag creation, even
+                // on PostgreSQL where locking an absent tag cannot prevent another insert.
+                if (!\Schema::hasTable('mcpserver_tag_locks') || !\DB::table('mcpserver_tag_locks')->where('id', 1)->lockForUpdate()->first()) {
+                    throw new ToolCallException('Run the MCP tag-lock migration before enabling tag creation.');
+                }
             }
-            $tagIds[] = (int) $existing->id;
-        }
-
-        $current = \DB::table('conversation_tag')->where('conversation_id', $conversation->id)->pluck('tag_id')->map(function ($id) { return (int) $id; })->all();
-        $add = array_values(array_diff($tagIds, $current));
-        $remove = array_values(array_diff($current, $tagIds));
-
-        foreach ($remove as $tagId) {
-            \DB::table('conversation_tag')->where('conversation_id', $conversation->id)->where('tag_id', $tagId)->delete();
-            if (\Schema::hasColumn('tags', 'counter')) {
-                \DB::table('tags')->where('id', $tagId)->where('counter', '>', 0)->decrement('counter');
+            $tagIds = [];
+            foreach ($normalized as $name) {
+                $existing = \DB::table('tags')->whereRaw('LOWER(name) = ?', [mb_strtolower($name, 'UTF-8')])->orderBy('id')->first();
+                if (!$existing) {
+                    if ('remove' === $action) { continue; }
+                    if (!$createMissing) { throw new ToolCallException('Unknown tag: '.$name.'.'); }
+                    $attributes = ['name' => $name];
+                    if (\Schema::hasColumn('tags', 'counter')) { $attributes['counter'] = 0; }
+                    foreach (['created_at', 'updated_at'] as $column) {
+                        if (\Schema::hasColumn('tags', $column)) { $attributes[$column] = date('Y-m-d H:i:s'); }
+                    }
+                    $tagIds[] = (int) \DB::table('tags')->insertGetId($attributes);
+                } else {
+                    if (!$createMissing && !$this->tagVisibleToUser((int) $existing->id)) {
+                        if ('remove' === $action) { continue; }
+                        throw new ToolCallException('Unknown tag: '.$name.'.');
+                    }
+                    $tagIds[] = (int) $existing->id;
+                }
             }
-        }
-        foreach ($add as $tagId) {
-            \DB::table('conversation_tag')->insert(['conversation_id' => $conversation->id, 'tag_id' => $tagId]);
-            if (\Schema::hasColumn('tags', 'counter')) {
-                \DB::table('tags')->where('id', $tagId)->increment('counter');
+            $current = \DB::table('conversation_tag')->where('conversation_id', $conversation->id)->pluck('tag_id')->map(function ($id) { return (int) $id; })->all();
+            $tagIds = \Modules\McpServer\Support\TagEdit::ids($current, $tagIds, $action);
+            $add = array_values(array_diff($tagIds, $current));
+            $remove = array_values(array_diff($current, $tagIds));
+
+            foreach ($remove as $tagId) {
+                \DB::table('conversation_tag')->where('conversation_id', $conversation->id)->where('tag_id', $tagId)->delete();
+                if (\Schema::hasColumn('tags', 'counter')) {
+                    \DB::table('tags')->where('id', $tagId)->where('counter', '>', 0)->decrement('counter');
+                }
             }
-        }
+            foreach ($add as $tagId) {
+                \DB::table('conversation_tag')->insert(['conversation_id' => $conversation->id, 'tag_id' => $tagId]);
+                if (\Schema::hasColumn('tags', 'counter')) {
+                    \DB::table('tags')->where('id', $tagId)->increment('counter');
+                }
+            }
 
-        \Eventy::action('conversation.tags_changed', $conversation, $tagIds, $current, $this->user());
+            if ($add || $remove) { \Eventy::action('conversation.tags_changed', $conversation, $tagIds, $current, $this->user()); }
 
-        return [
-            'ticket_id' => (int) $conversation->id,
-            'tags' => \DB::table('tags')->whereIn('id', $tagIds)->orderBy('name')->get(['id', 'name'])->map(function ($tag) {
-                return ['id' => (int) $tag->id, 'name' => (string) $tag->name];
-            })->all(),
-        ];
+            return [
+                'ticket_id' => (int) $conversation->id,
+                'tags' => \DB::table('tags')->whereIn('id', $tagIds)->orderBy('name')->get(['id', 'name'])->map(function ($tag) {
+                    return ['id' => (int) $tag->id, 'name' => (string) $tag->name];
+                })->all(),
+            ];
+        });
     }
 
     private function scheduleCustomerVisibleDelivery($conversation, $thread, bool $created): void

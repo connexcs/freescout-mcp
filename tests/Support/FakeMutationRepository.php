@@ -43,9 +43,9 @@ final class FakeMutationRepository implements MutationRepository
         return true;
     }
 
-    public function setTicketTags(int $ticketId, array $tags): array
+    public function setTicketTags(int $ticketId, array $tags, string $action = 'replace', bool $createMissing = false): array
     {
-        $this->calls[] = ['tags', $ticketId, $tags];
+        $this->calls[] = ['tags', $ticketId, $tags, $action, $createMissing];
         return ['ticket_id' => $ticketId, 'tags' => array_map(function ($name, $index) {
             return ['id' => $index + 1, 'name' => $name];
         }, $tags, array_keys($tags))];

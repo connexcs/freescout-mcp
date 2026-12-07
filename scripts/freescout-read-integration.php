@@ -96,6 +96,10 @@ $schema->create('mcpserver_audit_logs', function ($table) {
     $table->string('tool'); $table->string('target_type'); $table->integer('target_id')->nullable(); $table->string('outcome');
     $table->string('idempotency_key')->nullable(); $table->text('argument_meta')->nullable(); $table->string('error_code')->nullable(); $table->timestamp('created_at')->nullable();
 });
+$schema->create('tags', function ($table) { $table->increments('id'); $table->string('name')->unique(); $table->integer('counter')->default(0); $table->timestamps(); });
+$schema->create('conversation_tag', function ($table) { $table->integer('conversation_id'); $table->integer('tag_id'); $table->unique(['conversation_id', 'tag_id']); });
+require dirname(__DIR__).'/Database/Migrations/2026_12_07_000000_create_mcpserver_tag_locks_table.php';
+(new \CreateMcpserverTagLocksTable())->up();
 $schema->create('mcpserver_idempotency', function ($table) {
     $table->bigIncrements('id'); $table->integer('token_id'); $table->string('tool'); $table->string('idempotency_key');
     $table->string('request_hash'); $table->text('response_json')->nullable(); $table->timestamp('completed_at')->nullable(); $table->timestamps();
@@ -231,6 +235,46 @@ try {
         throw new \RuntimeException('Failed mutation was not rolled back.');
     }
 }
+// Exercise tag edits through the real executor, authorization, and transaction boundaries.
+$visibleTag = \DB::table('tags')->insertGetId(['name' => 'TAG-AUDIT-PRIVATE', 'counter' => 1]);
+$secondTag = \DB::table('tags')->insertGetId(['name' => 'Second', 'counter' => 1]);
+$secretTag = \DB::table('tags')->insertGetId(['name' => 'Secret-only', 'counter' => 1]);
+\DB::table('conversation_tag')->insert([['conversation_id' => $ticketA, 'tag_id' => $visibleTag], ['conversation_id' => $ticketLimited, 'tag_id' => $secondTag], ['conversation_id' => $ticketB, 'tag_id' => $secretTag]]);
+\DB::listen(function ($query) {
+    if (str_contains($query->sql, 'select "tag_id" from "conversation_tag"') && 0 === \DB::transactionLevel()) {
+        throw new \RuntimeException('Tag assignments read outside a transaction.');
+    }
+});
+$tagArguments = ['ticket_id' => $ticketA, 'tags' => ['second', 'SECOND'], 'action' => 'add', 'idempotency_key' => 'tag-integration-001'];
+$added = $mutationTools->setTicketTags($tagArguments);
+$repeated = $mutationTools->setTicketTags($tagArguments);
+if (2 !== count($added['tags']) || !$repeated['replayed'] || 2 !== \DB::table('tags')->where('id', $secondTag)->value('counter')) { throw new \RuntimeException('Incremental tag add or retry failed.'); }
+$removed = $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['SECOND', 'absent'], 'action' => 'remove', 'idempotency_key' => 'tag-integration-002']);
+if ([$visibleTag] !== array_column($removed['tags'], 'id')) { throw new \RuntimeException('Remove overwrote unrelated tags.'); }
+try {
+    $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Secret-only'], 'action' => 'add', 'idempotency_key' => 'tag-integration-003']);
+    throw new \RuntimeException('Invisible global tag was assignable.');
+} catch (\Mcp\Exception\ToolCallException $expected) {}
+config(['mcpserver.tag_creation_enabled' => true]);
+try {
+    $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['New global'], 'create_missing' => true, 'idempotency_key' => 'tag-integration-004']);
+    throw new \RuntimeException('Conversation update permission created a global tag.');
+} catch (\Mcp\Exception\ToolCallException $expected) {}
+$setUser($admin);
+$createdTag = $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['New global'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'tag-integration-005']);
+$mutationTools->setTicketTags(['ticket_id' => $ticketLimited, 'tags' => ['NEW GLOBAL'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'tag-integration-006']);
+if (1 !== \DB::table('tags')->whereRaw('LOWER(name) = ?', ['new global'])->count()) { throw new \RuntimeException('Case variations duplicated a global tag.'); }
+config(['mcpserver.tag_creation_enabled' => false]);
+try {
+    $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Disabled creation'], 'create_missing' => true, 'idempotency_key' => 'tag-integration-007']);
+    throw new \RuntimeException('Disabled tag creation was allowed.');
+} catch (\Mcp\Exception\ToolCallException $expected) {}
+$setUser($userA);
+$cleared = $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => [], 'idempotency_key' => 'tag-integration-008']);
+if ([] !== $cleared['tags']) { throw new \RuntimeException('Empty replacement did not clear tags.'); }
+foreach ($readTools->searchTags([])['items'] as $tag) {
+    if (isset($tag['counter']) || $tag['id'] === $secretTag) { throw new \RuntimeException('Tag read disclosed global data.'); }
+}
 $audits = \DB::table('mcpserver_audit_logs')->get();
 if (!$audits->contains('outcome', 'succeeded') || !$audits->contains('outcome', 'replayed') || !$audits->contains('outcome', 'denied') || !$audits->contains('outcome', 'validation_failed')) {
     throw new \RuntimeException('Mutation audit outcomes are incomplete.');
@@ -239,7 +283,7 @@ if (!$audits->contains('error_code', 'insufficient_scope')) {
     throw new \RuntimeException('Scope denial was not audited.');
 }
 $auditDump = json_encode($audits, JSON_THROW_ON_ERROR);
-foreach (['fsmcp_AUDIT-BEARER-TOKEN', 'AUDIT-NOTE-BODY', 'AUDIT-DRAFT-BODY', 'AUDIT-FORBIDDEN-BODY', 'SCOPE-DENIED-BODY', 'AUDIT-RECIPIENT@example.test'] as $sensitiveValue) {
+foreach (['fsmcp_AUDIT-BEARER-TOKEN', 'AUDIT-NOTE-BODY', 'AUDIT-DRAFT-BODY', 'AUDIT-FORBIDDEN-BODY', 'SCOPE-DENIED-BODY', 'AUDIT-RECIPIENT@example.test', 'TAG-AUDIT-PRIVATE'] as $sensitiveValue) {
     if (str_contains($auditDump, $sensitiveValue)) {
         throw new \RuntimeException('Audit log stored sensitive content: '.$sensitiveValue);
     }

@@ -130,20 +130,13 @@ final class MutationToolService
         return $this->validated($tool, $arguments, function () use ($tool, $arguments) {
             $id = $this->id($arguments, 'ticket_id');
             $key = $this->key($arguments);
-            $tags = $arguments['tags'] ?? null;
-            if (!is_array($tags) || count($tags) > 50) {
-                throw new ToolCallException('tags must be an array containing at most 50 tag names.');
-            }
-            $normalized = [];
-            foreach ($tags as $tag) {
-                if (!is_string($tag) || '' === trim($tag) || mb_strlen($tag) > 191) {
-                    throw new ToolCallException('tags contains an invalid tag name.');
-                }
-                $normalized[] = trim($tag);
-            }
-            $normalized = array_values(array_unique($normalized));
-            return $this->executor->execute($tool, 'ticket', $id, $key, $arguments, ['tag_count' => count($normalized)], function () use ($id, $normalized) {
-                return $this->repository->setTicketTags($id, $normalized);
+            $action = $arguments['action'] ?? 'replace';
+            if (!is_string($action)) { throw new ToolCallException('Invalid tag action.'); }
+            $normalized = \Modules\McpServer\Support\TagEdit::names($arguments['tags'] ?? null, $action);
+            $createMissing = $arguments['create_missing'] ?? false;
+            if (!is_bool($createMissing) || ($createMissing && 'remove' === $action)) { throw new ToolCallException('create_missing must be boolean and cannot be used with remove.'); }
+            return $this->executor->execute($tool, 'ticket', $id, $key, $arguments, ['tag_count' => count($normalized), 'action' => $action, 'create_missing' => $createMissing], function () use ($id, $normalized, $action, $createMissing) {
+                return $this->repository->setTicketTags($id, $normalized, $action, $createMissing);
             });
         });
     }

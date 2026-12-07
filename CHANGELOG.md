@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- Tag edits support incremental add/remove, case-insensitive normalization, and
+  optional administrator-only global creation with transactional catalogue locking.
+
 ### Fixed
 
 - OAuth: the consent redirect is no longer blocked by FreeScout's Content-Security-Policy.

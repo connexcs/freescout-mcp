@@ -22,5 +22,5 @@ interface MutationRepository
     public function tagsAvailable(): bool;
 
     /** @param string[] $tags @return array<string, mixed> */
-    public function setTicketTags(int $ticketId, array $tags): array;
+    public function setTicketTags(int $ticketId, array $tags, string $action = 'replace', bool $createMissing = false): array;
 }
