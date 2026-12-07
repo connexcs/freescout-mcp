@@ -307,6 +307,12 @@ final class FreeScoutMutationRepository implements MutationRepository
 
     public function setTicketTags(int $ticketId, array $tags, string $action = 'replace', bool $createMissing = false): array
     {
+        if ('mysql' === \DB::connection()->getDriverName()) {
+            $freshExecutorTransaction = $this->context->consumeFreshMysqlTagTransaction();
+            if (\DB::transactionLevel() > 0 && !$freshExecutorTransaction) {
+                throw new ToolCallException(\Modules\McpServer\Support\TagEdit::OWN_TRANSACTION_REQUIRED);
+            }
+        }
         return \DB::transaction(function () use ($ticketId, $tags, $action, $createMissing) {
             if ('pgsql' === \DB::connection()->getDriverName() && 'read committed' !== \DB::selectOne('SHOW transaction_isolation')->transaction_isolation) {
                 throw new ToolCallException(\Modules\McpServer\Support\TagEdit::READ_COMMITTED_REQUIRED);

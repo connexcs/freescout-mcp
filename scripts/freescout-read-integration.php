@@ -333,6 +333,9 @@ $setUser($admin); config(['mcpserver.tag_creation_enabled' => true]);
 $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Ömega'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'unicode-tag-002']);
 $mutationTools->setTicketTags(['ticket_id' => $ticketLimited, 'tags' => ['öMEGA'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'unicode-tag-003']);
 if (1 !== \DB::table('tags')->whereIn('name', ['Ömega', 'öMEGA'])->count()) { throw new \RuntimeException('Unicode creation duplicated a tag.'); }
+$mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Σ', 'ς'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'unicode-fold-001']);
+$mutationTools->setTicketTags(['ticket_id' => $ticketLimited, 'tags' => ['σ'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'unicode-fold-002']);
+if (1 !== \DB::table('tags')->whereIn('name', ['Σ', 'ς', 'σ'])->count()) { throw new \RuntimeException('Unicode full case folding duplicated a tag.'); }
 $setUser($userA);
 $cleared = $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => [], 'idempotency_key' => 'tag-integration-008']);
 if ([] !== $cleared['tags']) { throw new \RuntimeException('Empty replacement did not clear tags.'); }

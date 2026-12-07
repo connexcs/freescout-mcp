@@ -24,6 +24,8 @@ final class TagEditTest extends TestCase
     public function testNamesAreTrimmedAndDeduplicatedAcrossCase(): void
     {
         self::assertSame(['VIP', 'priority'], TagEdit::names([' vip ', 'VIP', 'priority'], 'add'));
+        self::assertSame(['σ'], TagEdit::names(['Σ', 'ς', 'σ'], 'add'));
+        self::assertSame(TagEdit::key('Straße'), TagEdit::key('STRASSE'));
         self::assertSame([], TagEdit::names([], 'replace'));
         self::assertSame(['älPHA'], TagEdit::names(['Älpha', 'älPHA'], 'add'));
         self::assertSame(TagEdit::key('Älpha'), TagEdit::key('älPHA'));
@@ -55,7 +57,7 @@ final class TagEditTest extends TestCase
 
     public static function repositoryFailures(): array
     {
-        return [[TagEdit::READ_COMMITTED_REQUIRED], [TagEdit::CREATION_DENIED], [TagEdit::MIGRATION_REQUIRED], [TagEdit::LOOKUP_LIMIT]];
+        return [[TagEdit::OWN_TRANSACTION_REQUIRED], [TagEdit::READ_COMMITTED_REQUIRED], [TagEdit::CREATION_DENIED], [TagEdit::MIGRATION_REQUIRED], [TagEdit::LOOKUP_LIMIT]];
     }
 
     /** @dataProvider invalidNames */

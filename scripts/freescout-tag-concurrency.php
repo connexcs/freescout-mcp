@@ -178,6 +178,31 @@ $created = \DB::table('tags')->whereIn('name', ['Älpha concurrent', 'älPHA CON
 if (1 !== count($created) || 2 !== (int) $created[0]->counter || 2 !== \DB::table('conversation_tag')->where('tag_id', $created[0]->id)->count()) {
     throw new \RuntimeException('Concurrent global creation duplicated a tag or lost an assignment.');
 }
+if ('mysql' === $driver) {
+    foreach ([0, 1] as $entry) {
+        \DB::transaction(function () use ($repository, $entry) {
+            // Pin the caller's default REPEATABLE READ snapshot before tag entry.
+            \DB::table('tags')->count();
+            $components = $repository();
+            try {
+                if (0 === $entry) {
+                    $components[0]->setTicketTags(1, ['Unsafe MySQL snapshot'], 'add', true);
+                } else {
+                    $components[1]->setTicketTags(['ticket_id' => 1, 'tags' => ['Unsafe MySQL snapshot'], 'create_missing' => true, 'idempotency_key' => 'unsafe-mysql-001']);
+                }
+                throw new \RuntimeException('A caller-owned MySQL snapshot was allowed.');
+            } catch (\Mcp\Exception\ToolCallException $exception) {
+                if (\Modules\McpServer\Support\TagEdit::OWN_TRANSACTION_REQUIRED !== $exception->getMessage()) { throw $exception; }
+            }
+        });
+    }
+    if (1 !== \DB::table('mcpserver_audit_logs')->where('idempotency_key', 'unsafe-mysql-001')->where('outcome', 'denied')->count()) { throw new \RuntimeException('Rejected MySQL transaction did not produce one denied audit.'); }
+    if (\DB::table('tags')->where('name', 'Unsafe MySQL snapshot')->exists()) { throw new \RuntimeException('A rejected MySQL transaction created a tag.'); }
+}
+$components = $repository();
+$components[1]->setTicketTags(['ticket_id' => 1, 'tags' => ['Σ', 'ς'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'unicode-fold-001']);
+$components[1]->setTicketTags(['ticket_id' => 2, 'tags' => ['σ'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'unicode-fold-002']);
+if (1 !== \DB::table('tags')->whereIn('name', ['Σ', 'ς', 'σ'])->count()) { throw new \RuntimeException('Full Unicode folding duplicated a tag.'); }
 if ('pgsql' === $driver) {
     \DB::transaction(function () use ($repository) {
         \DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');

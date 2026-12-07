@@ -6,6 +6,7 @@ use Mcp\Exception\ToolCallException;
 
 final class TagEdit
 {
+    public const OWN_TRANSACTION_REQUIRED = 'MySQL tag edits require a fresh module-owned transaction; retry outside an existing transaction.';
     public const READ_COMMITTED_REQUIRED = 'PostgreSQL tag edits require a READ COMMITTED transaction; retry outside an existing higher-isolation transaction.';
     public const CREATION_DENIED = 'Global tag creation requires an administrator and MCP_SERVER_TAG_CREATION_ENABLED.';
     public const MIGRATION_REQUIRED = 'Run the MCP tag-lock migration before enabling tag creation.';
@@ -28,7 +29,7 @@ final class TagEdit
         return array_values($normalized);
     }
 
-    public static function key(string $name): string { return mb_strtolower(trim($name), 'UTF-8'); }
+    public static function key(string $name): string { return mb_convert_case(trim($name), MB_CASE_FOLD, 'UTF-8'); }
 
     public static function ids(array $current, array $requested, string $action): array
     {

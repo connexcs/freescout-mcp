@@ -143,3 +143,11 @@ this requirement for direct callers. This policy applies to all tag actions, inc
 conflicting replacements. The PostgreSQL concurrency job starts workers with a
 `REPEATABLE READ` session default, uses the real idempotency executor and audit tables,
 checks the effective isolation at each lock attempt, and verifies replayed retries.
+
+MySQL/MariaDB tag edits require a fresh module-owned transaction. Both public tools
+and direct repository calls reject caller-owned transactions, since an earlier
+`REPEATABLE READ` snapshot would survive row-lock acquisition. The executor grants
+one repository entry into its fresh transaction; that permission is consumed before
+reads and hooks, and cleared on completion or failure. Other mutation tools retain
+their existing transaction behavior. Tag-name keys use full Unicode case folding,
+including Greek sigma variants and multi-character folds such as `ß` to `ss`.

@@ -42,8 +42,13 @@ final class MutationExecutor implements MutationRunner
         $tokenId = $principal->auditTokenId();
         $hash = $this->codec->fingerprint(json_encode($this->canonicalize($requestData), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
 
+        $mysqlTagMutation = 'freescout_set_ticket_tags' === $tool && 'mysql' === \DB::connection()->getDriverName();
         try {
-            return \DB::transaction(function () use ($tool, $targetType, $targetId, $key, $safeMeta, $operation, $tokenId, $hash) {
+            // Existing MySQL snapshots cannot be refreshed by acquiring row locks.
+            if ($mysqlTagMutation && \DB::transactionLevel() > 0) {
+                throw new ToolCallException(\Modules\McpServer\Support\TagEdit::OWN_TRANSACTION_REQUIRED);
+            }
+            return \DB::transaction(function () use ($tool, $targetType, $targetId, $key, $safeMeta, $operation, $tokenId, $hash, $mysqlTagMutation) {
                 $this->configureTagTransaction($tool);
                 $record = McpIdempotency::where('token_id', $tokenId)
                     ->where('tool', $tool)
@@ -72,7 +77,12 @@ final class MutationExecutor implements MutationRunner
                     'request_hash' => $hash,
                 ]);
 
-                $response = $operation();
+                if ($mysqlTagMutation) { $this->context->allowFreshMysqlTagTransaction(); }
+                try {
+                    $response = $operation();
+                } finally {
+                    if ($mysqlTagMutation) { $this->context->consumeFreshMysqlTagTransaction(); }
+                }
                 $response['replayed'] = false;
                 $record->response_json = json_encode($response, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
                 $record->completed_at = \Carbon\Carbon::now();
