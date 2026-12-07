@@ -28,7 +28,15 @@ final class TicketAnalyzerTest extends TestCase
 
     public static function issueTypes(): array
     {
-        return [['A regression causes a crash.', 'bug'], ['Could you add a dashboard?', 'feature_request'], ['The service is not configured.', 'configuration'], ['The external provider has an outage.', 'third_party'], ['Please help.', 'unknown'], ['It is not a bug.', 'unknown'], ['This bug needs a configuration change.', 'unknown'], ['A bug. Actually not a bug.', 'unknown']];
+        return [['A regression causes a crash.', 'bug'], ['Could you add a dashboard?', 'feature_request'], ['The service is not configured.', 'configuration'], ['The external provider has an outage.', 'third_party'], ['Please help.', 'unknown'], ['It is not a bug.', 'unknown'], ['This bug needs a configuration change.', 'unknown'], ['A bug. Actually not a bug.', 'unknown'], ["I don't think it is a bug", 'unknown'], ['I do not believe this is a bug', 'unknown'], ['A bug but not a bug', 'unknown']];
+    }
+
+    public function testClassificationAggregatesClaimsBeyondEvidenceLimit(): void
+    {
+        $result = $this->analyze([$this->thread(1, str_repeat('A bug. ', 20).'This is not a bug.')]);
+        self::assertCount(20, $result['classification']['evidence']);
+        self::assertSame('unknown', $result['classification']['label']);
+        self::assertContains('output_truncated', $result['coverage']['reasons']);
     }
 
     public function testNegatedSignalsAndTeamNotesRemainSeparateFromCustomerClaims(): void

@@ -8,7 +8,7 @@ final class TicketAnalyzer
     public function analyze(int $ticketId, array $threads, ?string $nextCursor): array
     {
         $classification = []; $signals = []; $code = []; $errors = []; $attachments = [];
-        $description = null; $budget = 50000; $reasons = [];
+        $description = null; $budget = 50000; $reasons = []; $positive = []; $negative = [];
         if (null !== $nextCursor) { $reasons['more_threads'] = true; }
         // Repositories return newest first. Describe the oldest customer message in this window.
         foreach (array_reverse($threads) as $thread) {
@@ -34,9 +34,12 @@ final class TicketAnalyzer
                         'third_party' => '/\b(third[- ]party|external (?:service|provider)|upstream (?:issue|outage))\b/i',
                     ];
                     foreach ($patterns as $label => $pattern) {
-                        if (preg_match($pattern, $sentence, $match, PREG_OFFSET_CAPTURE)) {
-                            $negative = $this->negated($sentence, $match[0][1]);
-                            $this->append($classification, array_merge($evidence, ['label' => $label, 'polarity' => $negative ? 'negated' : 'reported']), 20, $reasons);
+                        preg_match_all($pattern, $sentence, $matches, PREG_OFFSET_CAPTURE);
+                        foreach ($matches[0] as $match) {
+                            $negated = $this->negated($sentence, $match[1]);
+                            // Aggregate every inspected claim even after the evidence array is full.
+                            if ($negated) { $negative[$label] = true; } else { $positive[$label] = true; }
+                            $this->append($classification, array_merge($evidence, ['label' => $label, 'polarity' => $negated ? 'negated' : 'reported']), 20, $reasons);
                         }
                     }
                     if (preg_match('/\b(reproduced|replicated|(?:can|able to|cannot|could not|unable to) reproduce|steps to reproduce|reproduction steps)\b/i', $sentence, $match, PREG_OFFSET_CAPTURE)) {
@@ -60,11 +63,6 @@ final class TicketAnalyzer
                     'mime_type' => isset($attachment['mime_type']) ? mb_substr(mb_convert_encoding((string) $attachment['mime_type'], 'UTF-8', 'UTF-8'), 0, 100, 'UTF-8') : null,
                     'size' => isset($attachment['size']) ? (int) $attachment['size'] : null], 20, $reasons);
             }
-        }
-        $positive = []; $negative = [];
-        foreach ($classification as $item) {
-            if ('reported' === $item['polarity']) { $positive[$item['label']] = true; }
-            else { $negative[$item['label']] = true; }
         }
         $labels = array_keys(array_diff_key($positive, $negative));
         // Contradictory or ambiguous claims remain unknown, including positive/negative conflicts.
@@ -90,7 +88,9 @@ final class TicketAnalyzer
     private function negated(string $text, int $offset): bool
     {
         $before = substr($text, 0, $offset);
-        return (bool) preg_match('/\b(?:not|no|never|cannot|can\x27t|couldn\x27t|unable to|hasn\x27t|haven\x27t|isn\x27t|wasn\x27t|didn\x27t|don\x27t)\b(?:\W+\w+){0,3}\W*$/i', $before);
+        $clauses = preg_split('/\b(?:but|however|yet|instead)\b/i', $before);
+        $before = $clauses[count($clauses) - 1];
+        return (bool) preg_match('/\b(?:not|no|never|cannot|can\x27t|couldn\x27t|unable to|hasn\x27t|haven\x27t|isn\x27t|wasn\x27t|didn\x27t|don\x27t)\b(?:\W+\w+){0,8}\W*$/i', $before);
     }
 
     private function append(array &$items, array $item, int $limit, array &$reasons): void
