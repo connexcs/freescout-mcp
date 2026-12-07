@@ -56,8 +56,8 @@ final class ProcOpenRunnerTest extends TestCase
 
     public function testTimeoutReturns124AndDoesNotHang(): void
     {
-        if (!function_exists('proc_terminate')) {
-            self::markTestSkipped('proc_terminate is disabled; a timed-out process is abandoned instead');
+        if (!function_exists('posix_kill')) {
+            self::markTestSkipped('posix_kill is disabled; process-group termination is unavailable');
         }
 
         $start = microtime(true);

@@ -4,6 +4,9 @@ namespace Modules\McpServer\Upgrade;
 
 final class ProcOpenRunner implements ProcessRunner
 {
+    private $lockHandle;
+    public function setLockHandle($handle): void { $this->lockHandle = $handle; }
+
     private const MAX_OUTPUT_BYTES = 65536;
 
     public static function isAvailable(): bool
@@ -17,7 +20,11 @@ final class ProcOpenRunner implements ProcessRunner
             throw new UpgradeException('proc_open is disabled in this PHP configuration, so artisan cannot be run.');
         }
 
-        $process = @proc_open($command, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, $workingDirectory);
+        $descriptors = [1 => ['pipe', 'w'], 2 => ['redirect', 1]];
+        if (is_resource($this->lockHandle)) { $descriptors[3] = $this->lockHandle; }
+        // A private session permits termination of the complete artisan process group.
+        $launch = array_merge(['python3', '-I', '-c', 'import os,sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])'], $command);
+        $process = @proc_open($launch, $descriptors, $pipes, $workingDirectory);
         if (!is_resource($process)) {
             throw new UpgradeException('Cannot start '.basename((string) ($command[0] ?? 'the process')).'.');
         }
@@ -46,8 +53,8 @@ final class ProcOpenRunner implements ProcessRunner
                 $exitCode = 124;
                 // Hosts commonly list proc_terminate in disable_functions; then the
                 // process cannot be stopped and is abandoned instead.
-                if (function_exists('proc_terminate')) {
-                    $abandoned = !proc_terminate($process, 9);
+                if (function_exists('posix_kill')) {
+                    $abandoned = !posix_kill(-(int) $status['pid'], 9);
                 } else {
                     $abandoned = true;
                 }
