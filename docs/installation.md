@@ -77,8 +77,85 @@ The module stores state only in FreeScout's database. It does not store configur
 7. Review the changelog and new configuration defaults.
 8. Re-enable the endpoint and perform the discovery check.
 
+### Upgrade with the command
+
+Once a release that includes `mcpserver:upgrade` is installed, later upgrades can be done from the FreeScout root as the account that owns the FreeScout files:
+
+```bash
+php artisan mcpserver:upgrade --check   # report installed and latest version only
+php artisan mcpserver:upgrade           # show release notes, ask, then upgrade
+```
+
+The command takes the latest non-draft, non-prerelease GitHub Release of `connexcs/freescout-mcp`, downloads `McpServer-<version>.zip` over HTTPS from GitHub only, verifies its published SHA-256 file, rejects archives with unsafe paths, links, a different module alias or a version that does not match the release, then swaps the directory, runs `php artisan migrate --force` and `php artisan freescout:clear-cache` in fresh processes, and journals recovery. Failures before migration begins restore old code; a failed or interrupted migration requires database-compatibility verification before directory recovery; after migration succeeds, recovery keeps new code and completes cache clearing and archival. The previous module is kept in `storage/app/mcpserver/backups` (the newest three). The database is not backed up or rolled back by the command: take a database backup first, as in the manual steps above.
+
+Requirements: the PHP `curl` and `zip` extensions, `proc_open` not listed in `disable_functions`, and write access to `Modules/`. If `posix_kill` is disabled or process-group termination fails, the journal and new tree are retained for operator recovery; rollback never starts while that child may still be running. The endpoint answers `503` with `Retry-After` while an upgrade journal exists, including when interrupted recovery is needed. The checksum proves the download matches the published file; it does not protect against a compromised repository, so the trust anchor is the `connexcs/freescout-mcp` GitHub repository.
+
 Migrations preserve existing personal tokens, OAuth connections, idempotency rows, and audit rows. Never roll back only the database migrations while running newer module code. For a rollback, restore both the previous module directory and its matching database backup.
 
 ## Uninstall
 
 Deactivate the module before removing its directory. Removing the code does not automatically delete MCP database tables. Retaining them permits later reinstallation without losing token metadata or audits; remove them only under an explicit data-retention decision and after a backup.
+
+### Atomic upgrade requirements and interruption recovery
+
+Automated upgrades require Linux `renameat2(RENAME_EXCHANGE)`, Python 3 with ctypes,
+and PHP `proc_open`. Staging, backups and Modules must be on the same filesystem.
+The helper probes exchange support before changing live files. Unsupported hosts
+receive an error and must use the manual installation procedure. The live module
+must be a concrete directory, not a symlink.
+
+The directory exchange leaves both names present, including after process death.
+An intent journal is written before exchange. While that journal exists, `/mcp`
+returns 503 even after the worker exits. Run `php artisan mcpserver:upgrade --recover`
+to recover known safe states under the upgrade lock and clear application
+caches, without contacting GitHub. A direct subsequent upgrade recovers prepared exchanges first; uncertain artisan phases require explicit operator recovery.
+Do not delete the journal or staging tree manually: they identify the old version.
+Database migrations are additive and are never reversed by directory recovery.
+The journal protects against process interruption; filesystem durability after
+power loss depends on the host filesystem and its storage guarantees.
+
+Recovery distinguishes prepared exchanges, uncertain artisan execution and committed
+migrations. Once a successful migration is recorded, recovery keeps the new code,
+retries cache clearing and publishes the old tree as a backup before deleting the
+journal. An uncertain migration requires verification that all upgrade artisan
+children have stopped and that the database is compatible with directory rollback,
+then explicitly confirm completed/reconciled migrations with `--recover --confirm-children-stopped --confirm-migrations-complete` to retain new code. A recorded PID that still exists blocks
+recovery even with confirmation. If database compatibility is uncertain, restore
+matching code and database backups manually. `--check` only needs curl; `--recover`
+does not require curl or zip. Normal upgrades need all documented prerequisites.
+
+Upgrade subprocesses inherit the exclusive deployment lock descriptor. A worker
+crash therefore cannot release the lock while its helper or artisan child is still
+running. Artisan runs in a private session; timeouts signal its entire process group.
+If termination cannot be confirmed, the parent closes its descriptor without
+unlocking the child's copy, retains the journal, and requires operator recovery.
+
+Before the critical update phase, the updater takes an exclusive traffic lock and
+waits for existing HTTP requests to drain. Provider registration takes a shared
+lease before loading module dependencies and holds it through request shutdown.
+This covers MCP, OAuth and administrator routes, and removes the phase-check race.
+FreeScout HTTP requests return 503 while this critical phase or recovery is active;
+downloads and validation occur before the traffic lock. Queued update polling must
+retry transient 503 responses. CLI migration children skip the HTTP reader lease.
+A migration error may leave a partially changed schema, so it never triggers an
+automatic directory rollback. Verify or restore the database before confirming
+recovery; take the database backup required by the upgrade instructions.
+
+### Enable the traffic gate before the first automated upgrade
+
+The shared request lease cannot protect an HTTP worker that booted older provider
+code. During the initial manual installation of the updater, externally drain all
+existing HTTP requests and restart PHP-FPM (or the actual HTTP application workers).
+Only then set `MCP_SERVER_UPGRADE_TRAFFIC_GATE_READY=true` and clear configuration
+caches. Automated upgrades and recovery refuse to modify code until this setup is
+acknowledged. CLI operators may instead pass `--workers-drained` after performing
+the same external drain/restart. The setting attests to deployment setup; it does
+not itself restart workers. Repeat the drain if deploying code that bypasses the gate.
+
+An on-disk `migration_pending` phase is ambiguous even if children have stopped:
+it may include completed migrations whose commit-marker write failed. Recovery
+never rolls old code over that state. Manually repair or verify the database first,
+then use `--recover --confirm-children-stopped --confirm-migrations-complete` to
+keep the new code and finish forward. Unknown journal phases are rejected without
+changing files. Recovery-time child failures retain inherited locks and record the
+child PID in the journal, just like failures during a fresh upgrade.

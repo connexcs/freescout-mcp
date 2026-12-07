@@ -5,6 +5,7 @@ $appHost = parse_url(env('APP_URL', 'http://localhost'), PHP_URL_HOST) ?: 'local
 return [
     'enabled' => filter_var(env('MCP_SERVER_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
     'mutations_enabled' => filter_var(env('MCP_SERVER_MUTATIONS_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+    'upgrade_traffic_gate_ready' => filter_var(env('MCP_SERVER_UPGRADE_TRAFFIC_GATE_READY', false), FILTER_VALIDATE_BOOLEAN),
     'server_name' => 'freescout-mcp',
     'server_title' => 'FreeScout MCP Server',
     'server_version' => '1.1.0',

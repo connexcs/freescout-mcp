@@ -1,0 +1,86 @@
+<?php
+
+namespace Modules\McpServer\Tests\Unit;
+
+use Modules\McpServer\Tests\Support\FakeHttpClient;
+use Modules\McpServer\Upgrade\GitHubReleaseSource;
+use Modules\McpServer\Upgrade\UpgradeException;
+use PHPUnit\Framework\TestCase;
+
+final class GitHubReleaseSourceTest extends TestCase
+{
+    private const BASE = 'https://github.com/connexcs/freescout-mcp/releases/download/v1.2.0/';
+
+    /** @return array<string, mixed> */
+    private function release(array $override = []): array
+    {
+        return array_merge([
+            'tag_name' => 'v1.2.0',
+            'draft' => false,
+            'prerelease' => false,
+            'body' => "Notes\n- thing",
+            'assets' => [
+                ['name' => 'McpServer-1.2.0.zip', 'browser_download_url' => self::BASE.'McpServer-1.2.0.zip'],
+                ['name' => 'McpServer-1.2.0.zip.sha256', 'browser_download_url' => self::BASE.'McpServer-1.2.0.zip.sha256'],
+            ],
+        ], $override);
+    }
+
+    public function testParsesAValidRelease(): void
+    {
+        $release = (new GitHubReleaseSource(new FakeHttpClient()))->parse($this->release());
+
+        self::assertSame('1.2.0', $release->version);
+        self::assertSame('v1.2.0', $release->tag);
+        self::assertSame('McpServer-1.2.0.zip', $release->zipName());
+        self::assertSame(self::BASE.'McpServer-1.2.0.zip', $release->zipUrl);
+        self::assertSame(self::BASE.'McpServer-1.2.0.zip.sha256', $release->checksumUrl);
+        self::assertSame('https://github.com/connexcs/freescout-mcp/releases/tag/v1.2.0', $release->pageUrl);
+        self::assertStringContainsString('- thing', $release->notes);
+    }
+
+    public function testLatestReadsTheLatestReleaseEndpoint(): void
+    {
+        $http = new FakeHttpClient();
+        $http->responses['https://api.github.com/repos/connexcs/freescout-mcp/releases/latest'] = json_encode($this->release());
+
+        self::assertSame('1.2.0', (new GitHubReleaseSource($http))->latest()->version);
+    }
+
+    public function testRejectsUnreadableJson(): void
+    {
+        $http = new FakeHttpClient();
+        $http->responses['https://api.github.com/repos/connexcs/freescout-mcp/releases/latest'] = '<html>';
+
+        $this->expectException(UpgradeException::class);
+        (new GitHubReleaseSource($http))->latest();
+    }
+
+    /** @dataProvider badReleases */
+    public function testRejectsUnacceptableReleases(array $override): void
+    {
+        $this->expectException(UpgradeException::class);
+        (new GitHubReleaseSource(new FakeHttpClient()))->parse($this->release($override));
+    }
+
+    public static function badReleases(): array
+    {
+        $base = 'https://github.com/connexcs/freescout-mcp/releases/download/v1.2.0/';
+        $zip = ['name' => 'McpServer-1.2.0.zip', 'browser_download_url' => $base.'McpServer-1.2.0.zip'];
+        $sum = ['name' => 'McpServer-1.2.0.zip.sha256', 'browser_download_url' => $base.'McpServer-1.2.0.zip.sha256'];
+
+        return [
+            'draft' => [['draft' => true]],
+            'prerelease' => [['prerelease' => true]],
+            'missing flags' => [['draft' => null]],
+            'tag without v' => [['tag_name' => '1.2.0']],
+            'two part tag' => [['tag_name' => 'v1.2']],
+            'prerelease tag' => [['tag_name' => 'v1.2.0-rc1']],
+            'no checksum asset' => [['assets' => [$zip]]],
+            'no zip asset' => [['assets' => [$sum]]],
+            'zip on another host' => [['assets' => [['name' => $zip['name'], 'browser_download_url' => 'https://evil.example/McpServer-1.2.0.zip'], $sum]]],
+            'zip from another repo' => [['assets' => [['name' => $zip['name'], 'browser_download_url' => 'https://github.com/other/repo/releases/download/v1.2.0/McpServer-1.2.0.zip'], $sum]]],
+            'asset for another tag' => [['assets' => [['name' => $zip['name'], 'browser_download_url' => 'https://github.com/connexcs/freescout-mcp/releases/download/v1.1.0/McpServer-1.2.0.zip'], $sum]]],
+        ];
+    }
+}

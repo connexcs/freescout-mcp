@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- `php artisan mcpserver:upgrade` checks the latest published GitHub Release and upgrades the module in place
+  (`--check` only reports; `--yes` skips the confirmation). It verifies the release checksum, refuses unsafe or
+  mismatched archives, keeps the previous module under `storage/app/mcpserver/backups`, runs `migrate` and
+  `freescout:clear-cache`, and journals recovery. Failed migrations retain the new tree until database compatibility
+  is verified; after completed migrations recovery finishes forward. FreeScout HTTP traffic answers 503 during
+  the critical update phase and while any recovery journal remains. Available from the release that contains it; earlier versions are upgraded
+  by hand once.
+
 ## 1.1.0 — 2026-12-07
 
 ### Added

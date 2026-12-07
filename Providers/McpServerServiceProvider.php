@@ -6,6 +6,8 @@ use Illuminate\Support\ServiceProvider;
 use Modules\McpServer\Contracts\TokenRepository;
 use Modules\McpServer\Contracts\ReadRepository;
 use Modules\McpServer\Http\Middleware\AuthenticateMcpToken;
+use Modules\McpServer\Console\UpgradeCommand;
+use Modules\McpServer\Http\Middleware\RejectDuringUpgrade;
 use Modules\McpServer\Http\Middleware\ThrottleMcpRequests;
 use Modules\McpServer\Http\Middleware\ValidateMcpRequestTarget;
 use Modules\McpServer\Repositories\EloquentTokenRepository;
@@ -28,6 +30,15 @@ class McpServerServiceProvider extends ServiceProvider
 {
     public function register()
     {
+        // Take the reader lease before loading module dependencies or registering routes.
+        // The updater drains every HTTP request before exchanging code or running migrations.
+        require_once dirname(__DIR__).'/Upgrade/UpgradeLock.php';
+        if (!$this->app->runningInConsole() && !\Modules\McpServer\Upgrade\UpgradeLock::acquireRequest(
+            \Modules\McpServer\Upgrade\UpgradeLock::defaultPath()
+        )) {
+            throw new \Symfony\Component\HttpKernel\Exception\HttpException(503, 'Module update or recovery in progress.', null, ['Retry-After' => '5']);
+        }
+
         $autoload = dirname(__DIR__).'/vendor/autoload.php';
 
         if (!is_file($autoload)) {
@@ -69,6 +80,7 @@ class McpServerServiceProvider extends ServiceProvider
         $this->app['router']->aliasMiddleware('mcpserver.auth', AuthenticateMcpToken::class);
         $this->app['router']->aliasMiddleware('mcpserver.throttle', ThrottleMcpRequests::class);
         $this->app['router']->aliasMiddleware('mcpserver.request_target', ValidateMcpRequestTarget::class);
+        $this->app['router']->aliasMiddleware('mcpserver.upgrade_guard', RejectDuringUpgrade::class);
     }
 
     public function boot()
@@ -79,6 +91,10 @@ class McpServerServiceProvider extends ServiceProvider
 
         $this->registerUserMenu();
         $this->registerSettings();
+
+        if ($this->app->runningInConsole()) {
+            $this->commands([UpgradeCommand::class]);
+        }
     }
 
     private function registerUserMenu(): void
