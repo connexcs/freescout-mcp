@@ -29,7 +29,7 @@ final class SearchPaginationTest extends TestCase
 
     public static function invalidDates(): array
     {
-        return [['0d'], ['-7d'], ['1.5h'], ['tomorrow'], ['2026-02-30T00:00:00Z'], ['2026-01-01'], [null]];
+        return [['0d'], ['-7d'], ['1.5h'], ['tomorrow'], ['2026-02-30T00:00:00Z'], ['2026-01-01'], [null], ['9999999d'], ['0999-12-31T23:59:59Z'], ['9999-12-31T23:59:59-01:00'], ['1000-01-01T00:00:00+01:00'], ['2026-01-01T00:00:00+99:99']];
     }
 
     public function testDoesNotStopAtDeniedCandidateWindowOrCountDeniedRows(): void

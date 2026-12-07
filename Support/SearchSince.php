@@ -15,7 +15,7 @@ final class SearchSince
             $seconds = (int) $match[1] * ['d' => 86400, 'h' => 3600, 'm' => 60][$match[2]];
             $date = $now->sub(new \DateInterval('PT'.$seconds.'S'));
         } else {
-            if (!preg_match('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})\z/', $value)) {
+            if (!preg_match('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)\z/', $value)) {
                 throw new ToolCallException('Date filter must include seconds and a timezone, or use a positive d/h/m duration.');
             }
             $date = \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:sP', $value);
@@ -24,6 +24,10 @@ final class SearchSince
                 throw new ToolCallException('Invalid date filter.');
             }
         }
-        return $date->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        $utc = $date->setTimezone(new \DateTimeZone('UTC'));
+        if ($utc < new \DateTimeImmutable('1000-01-01T00:00:00Z') || $utc > new \DateTimeImmutable('9999-12-31T23:59:59Z')) {
+            throw new ToolCallException('Date filter is outside the supported range (1000–9999 UTC).');
+        }
+        return $utc->format('Y-m-d H:i:s');
     }
 }
