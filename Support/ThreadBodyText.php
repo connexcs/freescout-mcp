@@ -20,11 +20,8 @@ final class ThreadBodyText
             } catch (\Throwable $loggingException) {
                 // A logging outage must not prevent reading a ticket.
             }
-            $text = html_entity_decode(strip_tags(str_ireplace(
-                ['<br>', '<br/>', '<br />', '</p>', '</div>', '</tr>'],
-                "\n",
-                $html
-            )), ENT_QUOTES | ENT_HTML5 | ENT_SUBSTITUTE, 'UTF-8');
+            $separated = preg_replace('/<(?:br\b[^>]*|\/(?:p|div|tr)\s*)>/i', "\n", $html);
+            $text = html_entity_decode(strip_tags($separated ?? $html), ENT_QUOTES | ENT_HTML5 | ENT_SUBSTITUTE, 'UTF-8');
         }
 
         // Normalize before truncation so malformed email bytes cannot break JSON output.

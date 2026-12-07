@@ -40,6 +40,12 @@ final class ThreadBodyTextTest extends TestCase
         self::assertSame(['body' => 'Original', 'body_fallback' => true], $result);
     }
 
+    public function testFallbackPreservesOutlookBreaksWithAttributesAndClosingWhitespace(): void
+    {
+        $result = ThreadBodyText::convert('<p>First<br style="mso-special-character:line-break">Second<BR class="break" />Third</p ><div>Fourth</div >', function () { throw new \RuntimeException(); }, 1, function () {});
+        self::assertSame("First\nSecond\nThird\nFourth\n", $result['body']);
+    }
+
     public function testInvalidUtf8CanBeEncodedInBothPaths(): void
     {
         foreach ([false, true] as $fail) {
