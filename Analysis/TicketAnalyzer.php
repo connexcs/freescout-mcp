@@ -27,6 +27,7 @@ final class TicketAnalyzer
                     $sentence = trim($sentence);
                     if ('' === $sentence) { continue; }
                     $evidence = $this->evidence($thread, $source, $sentence);
+                    $search = str_replace(["\u{2018}", "\u{2019}"], "'", $sentence);
                     $patterns = [
                         'bug' => '/\b(bug|defect|regression|crash(?:es|ed)?)\b/i',
                         'feature_request' => '/\b(feature request|enhancement|would be nice|could you add|would like to add)\b/i',
@@ -34,20 +35,20 @@ final class TicketAnalyzer
                         'third_party' => '/\b(third[- ]party|external (?:service|provider)|upstream (?:issue|outage))\b/i',
                     ];
                     foreach ($patterns as $label => $pattern) {
-                        preg_match_all($pattern, $sentence, $matches, PREG_OFFSET_CAPTURE);
+                        preg_match_all($pattern, $search, $matches, PREG_OFFSET_CAPTURE);
                         foreach ($matches[0] as $match) {
-                            $negated = $this->negated($sentence, $match[1]);
+                            $negated = $this->negated($search, $match[1]);
                             // Aggregate every inspected claim even after the evidence array is full.
                             if ($negated) { $negative[$label] = true; } else { $positive[$label] = true; }
                             $this->append($classification, array_merge($evidence, ['label' => $label, 'polarity' => $negated ? 'negated' : 'reported']), 20, $reasons);
                         }
                     }
-                    if (preg_match('/\b(reproduced|replicated|(?:can|able to|cannot|could not|unable to) reproduce|steps to reproduce|reproduction steps)\b/i', $sentence, $match, PREG_OFFSET_CAPTURE)) {
-                        $assertion = ($this->negated($sentence, $match[0][1]) || preg_match('/^(?:cannot|could not|unable to)/i', $match[0][0])) ? 'negated' : (preg_match('/\b(steps to reproduce|reproduction steps)\b/i', $sentence) ? 'steps_described' : 'reported');
+                    if (preg_match('/\b(reproduced|replicated|reproducible|(?:can|able to|cannot|could not|unable to|can\x27t|couldn\x27t) (?:reproduce|replicate)|steps to reproduce|reproduction steps)\b/i', $search, $match, PREG_OFFSET_CAPTURE)) {
+                        $assertion = ($this->negated($search, $match[0][1]) || preg_match('/^(?:cannot|could not|unable to|can\x27t|couldn\x27t)/i', $match[0][0])) ? 'negated' : (preg_match('/\b(steps to reproduce|reproduction steps)\b/i', $sentence) ? 'steps_described' : 'reported');
                         $this->append($signals, array_merge($evidence, ['kind' => 'reproduction', 'assertion' => $assertion]), 20, $reasons);
                     }
-                    if ('team_note' === $source && preg_match('/\b(tested|verified|confirmed)\b/i', $sentence, $match, PREG_OFFSET_CAPTURE)) {
-                        $this->append($signals, array_merge($evidence, ['kind' => 'team_testing', 'assertion' => $this->negated($sentence, $match[0][1]) ? 'negated' : 'reported']), 20, $reasons);
+                    if ('team_note' === $source && preg_match('/\b(tested|verified|confirmed)\b/i', $search, $match, PREG_OFFSET_CAPTURE)) {
+                        $this->append($signals, array_merge($evidence, ['kind' => 'team_testing', 'assertion' => $this->negated($search, $match[0][1]) ? 'negated' : 'reported']), 20, $reasons);
                     }
                     if (preg_match('/\b(error|exception|warning|fatal|failed|cannot|unable to)\b/i', $sentence)) {
                         $this->append($errors, $evidence, 10, $reasons);

@@ -53,6 +53,17 @@ final class TicketAnalyzerTest extends TestCase
         self::assertNotEmpty($result['error_messages']);
     }
 
+    public function testCommonReproductionNegationsIncludeContractionsAndUnicodeApostrophes(): void
+    {
+        foreach (["Can't reproduce", "Couldn't reproduce", 'Can’t reproduce', 'Couldn’t reproduce', 'Cannot reproduce', 'Could not reproduce', 'Unable to reproduce', 'Not reproduced', 'Not reproducible', "Couldn't replicate"] as $claim) {
+            $result = $this->analyze([$this->thread(1, $claim, 'note', 'user')]);
+            self::assertSame('negated', $result['signals'][0]['assertion'], $claim);
+            self::assertSame('team_note', $result['signals'][0]['source']);
+        }
+        self::assertSame('reported', $this->analyze([$this->thread(1, 'Can reproduce')])['signals'][0]['assertion']);
+        self::assertSame('unknown', $this->analyze([$this->thread(1, 'I don’t think it is a bug')])['classification']['label']);
+    }
+
     public function testEmptyAndMalformedHtmlFallbackRemainSafe(): void
     {
         self::assertNull($this->analyze([])['issue_description']);
