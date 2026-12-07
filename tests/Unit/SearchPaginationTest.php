@@ -1,0 +1,57 @@
+<?php
+
+namespace Modules\McpServer\Tests\Unit;
+
+use Mcp\Exception\ToolCallException;
+use Modules\McpServer\Support\AuthorizedPage;
+use Modules\McpServer\Support\SearchSince;
+use Modules\McpServer\Tests\Support\FakeReadRepository;
+use Modules\McpServer\Tools\ReadToolService;
+use PHPUnit\Framework\TestCase;
+
+final class SearchPaginationTest extends TestCase
+{
+    public function testDatesAreInclusiveUtcBoundaries(): void
+    {
+        $now = new \DateTimeImmutable('2026-12-07T12:00:00Z');
+        self::assertSame('2026-11-30 12:00:00', SearchSince::parse('7d', $now));
+        self::assertSame('2026-12-06 12:00:00', SearchSince::parse('24h', $now));
+        self::assertSame('2026-12-07 11:30:00', SearchSince::parse('30m', $now));
+        self::assertSame('2026-12-07 11:00:00', SearchSince::parse('2026-12-07T12:00:00+01:00', $now));
+    }
+
+    /** @dataProvider invalidDates */
+    public function testRejectsInvalidDates($value): void
+    {
+        $this->expectException(ToolCallException::class);
+        SearchSince::parse($value, new \DateTimeImmutable());
+    }
+
+    public static function invalidDates(): array
+    {
+        return [['0d'], ['-7d'], ['1.5h'], ['tomorrow'], ['2026-02-30T00:00:00Z'], ['2026-01-01'], [null]];
+    }
+
+    public function testDoesNotStopAtDeniedCandidateWindowOrCountDeniedRows(): void
+    {
+        $candidates = range(1200, 1);
+        $visible = function ($id) { return in_array($id, [1100, 400, 2], true); };
+        $page1 = AuthorizedPage::select($candidates, $visible, 2);
+        self::assertSame(['rows' => [1100, 400], 'has_more' => true], $page1);
+        self::assertSame(['rows' => [2], 'has_more' => false], AuthorizedPage::select($candidates, $visible, 2, 2));
+        self::assertSame(['rows' => [2], 'has_more' => false], AuthorizedPage::select(range(399, 1), $visible, 2));
+        self::assertSame(['rows' => [], 'has_more' => false], AuthorizedPage::select($candidates, function () { return false; }, 2));
+    }
+
+    /** @dataProvider invalidArguments */
+    public function testRejectsAmbiguousPaginationAndAssigneeModes(array $arguments): void
+    {
+        $this->expectException(ToolCallException::class);
+        (new ReadToolService(new FakeReadRepository()))->searchTickets($arguments);
+    }
+
+    public static function invalidArguments(): array
+    {
+        return [[['page' => 1, 'cursor' => '']], [['page' => 0]], [['assignee' => 'any', 'assignee_id' => 1]], [['assignee' => 'user']], [['state' => 'draft']]];
+    }
+}

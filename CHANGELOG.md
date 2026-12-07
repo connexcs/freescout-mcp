@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- Ticket search: UTC date boundaries, explicit assignee/state filters, and numbered
+  authorized pages alongside cursors. Search now scans beyond denied candidate windows.
+
 ### Fixed
 
 - OAuth: the consent redirect is no longer blocked by FreeScout's Content-Security-Policy.

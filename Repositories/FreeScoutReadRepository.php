@@ -13,6 +13,7 @@ use Mcp\Exception\ToolCallException;
 use Modules\McpServer\Contracts\ReadRepository;
 use Modules\McpServer\Security\McpRequestContext;
 use Modules\McpServer\Support\PageCursor;
+use Modules\McpServer\Support\AuthorizedPage;
 
 final class FreeScoutReadRepository implements ReadRepository
 {
@@ -50,6 +51,11 @@ final class FreeScoutReadRepository implements ReadRepository
         if (isset($filters['mailbox_id'])) { $builder->where('mailbox_id', $filters['mailbox_id']); }
         if (isset($filters['customer_id'])) { $builder->where('customer_id', $filters['customer_id']); }
         if (isset($filters['assignee_id'])) { $builder->where('user_id', $filters['assignee_id']); }
+        if ('unassigned' === ($filters['assignee'] ?? null)) { $builder->whereNull('user_id'); }
+        $builder->where('conversations.state', 'deleted' === ($filters['state'] ?? 'published') ? Conversation::STATE_DELETED : Conversation::STATE_PUBLISHED);
+        foreach (['created_since' => 'created_at', 'updated_since' => 'updated_at'] as $filter => $column) {
+            if (isset($filters[$filter])) { $builder->where('conversations.'.$column, '>=', $filters[$filter]); }
+        }
         if (isset($filters['status'])) {
             $status = array_search($filters['status'], Conversation::$statuses, true);
             if (false === $status) { throw new ToolCallException('Invalid status.'); }
@@ -63,10 +69,23 @@ final class FreeScoutReadRepository implements ReadRepository
             });
         }
         $this->applyCursor($builder, $cursor);
-        $rows = $builder->orderBy('conversations.id', 'desc')->limit(($limit + 1) * 5)->get()->filter(function ($conversation) { return $this->user()->can('view', $conversation); })->values()->take($limit + 1);
-        $hasMore = $rows->count() > $limit; $rows = $rows->take($limit);
+        $candidates = function () use ($builder) {
+            $before = null;
+            do {
+                $chunk = clone $builder;
+                if (null !== $before) { $chunk->where('conversations.id', '<', $before); }
+                $batch = $chunk->orderBy('conversations.id', 'desc')->limit(200)->get();
+                foreach ($batch as $conversation) { yield $conversation; }
+                if ($batch->isEmpty()) { break; }
+                $before = (int) $batch->last()->id;
+            } while (200 === $batch->count());
+        };
+        $page = AuthorizedPage::select($candidates(), function ($conversation) { return $this->user()->can('view', $conversation); }, $limit, (($filters['page'] ?? 1) - 1) * $limit);
+        $hasMore = $page['has_more']; $rows = collect($page['rows']);
         $tagMap = $this->tagsAvailable() ? $this->tagsForTickets($rows->pluck('id')->map(function ($id) { return (int) $id; })->all()) : [];
-        return ['items' => $rows->map(function ($conversation) use ($tagMap) { return $this->serializeTicket($conversation, $tagMap[(int) $conversation->id] ?? []); })->values()->all(), 'next_cursor' => $hasMore && $rows->isNotEmpty() ? PageCursor::encode((int) $rows->last()->id) : null];
+        $result = ['items' => $rows->map(function ($conversation) use ($tagMap) { return $this->serializeTicket($conversation, $tagMap[(int) $conversation->id] ?? []); })->values()->all(), 'next_cursor' => $hasMore && $rows->isNotEmpty() ? PageCursor::encode((int) $rows->last()->id) : null];
+        if (isset($filters['page'])) { $result['page'] = $filters['page']; $result['next_page'] = $hasMore ? $filters['page'] + 1 : null; }
+        return $result;
     }
 
     public function mailboxes(int $limit, ?string $cursor): array

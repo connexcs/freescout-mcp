@@ -31,7 +31,7 @@ $schema->create('users', function ($table) {
     $table->text('permissions')->nullable(); $table->timestamps();
 });
 $schema->create('mailboxes', function ($table) {
-    $table->increments('id'); $table->string('name'); $table->string('email'); $table->timestamps();
+    $table->increments('id'); $table->string('name'); $table->string('email'); $table->text('meta')->nullable(); $table->timestamps();
 });
 $schema->create('folders', function ($table) {
     $table->increments('id'); $table->integer('mailbox_id'); $table->integer('user_id')->nullable(); $table->integer('type');
@@ -158,6 +158,27 @@ foreach ([$ticketB, 999999] as $inaccessibleId) {
 $secretSearch = $repository->searchTickets('Secret', [], 25, null);
 if ([] !== $secretSearch['items'] || null !== $secretSearch['next_cursor']) {
     throw new \RuntimeException('Cross-mailbox search leaked a ticket or cursor.');
+}
+// Search filters must combine without exposing the other mailbox or counting denied rows.
+$boundary = gmdate('Y-m-d H:i:s', strtotime($now));
+$filtered = $readTools->searchTickets(['assignee' => 'user', 'assignee_id' => $userA, 'created_since' => str_replace(' ', 'T', $boundary).'Z', 'page' => 1, 'limit' => 1]);
+if ([$ticketA] !== array_column($filtered['items'], 'id') || null !== $filtered['next_page']) {
+    throw new \RuntimeException('Search date/assignee/page boundary failed.');
+}
+if ([] !== $readTools->searchTickets(['created_since' => '2099-01-01T00:00:00Z'])['items']) {
+    throw new \RuntimeException('Future date filter returned records.');
+}
+\DB::table('conversations')->where('id', $ticketA)->update(['state' => \App\Conversation::STATE_DELETED, 'user_id' => null]);
+if ([] !== $readTools->searchTickets(['query' => 'Allowed ticket'])['items']
+    || [$ticketA] !== array_column($readTools->searchTickets(['state' => 'deleted', 'assignee' => 'unassigned'])['items'], 'id')) {
+    throw new \RuntimeException('Published/deleted and unassigned filters failed.');
+}
+\DB::table('conversations')->where('id', $ticketA)->update(['state' => \App\Conversation::STATE_PUBLISHED, 'user_id' => $userA]);
+$firstPage = $readTools->searchTickets(['limit' => 1, 'page' => 1]);
+$secondPage = $readTools->searchTickets(['limit' => 1, 'page' => 2]);
+$cursorPage = $readTools->searchTickets(['limit' => 1, 'cursor' => $firstPage['next_cursor']]);
+if ([$ticketLimited] !== array_column($firstPage['items'], 'id') || [$ticketA] !== array_column($secondPage['items'], 'id') || $secondPage['items'] !== $cursorPage['items'] || null !== $secondPage['next_page']) {
+    throw new \RuntimeException('Authorized numbered/cursor traversal failed.');
 }
 $mailboxes = $repository->mailboxes(25, null);
 if (1 !== count($mailboxes['items']) || $mailboxA !== $mailboxes['items'][0]['id']) {
