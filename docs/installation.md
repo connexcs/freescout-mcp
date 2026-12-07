@@ -107,7 +107,7 @@ must be a concrete directory, not a symlink.
 The directory exchange leaves both names present, including after process death.
 An intent journal is written before exchange. While that journal exists, `/mcp`
 returns 503 even after the worker exits. Run `php artisan mcpserver:upgrade --recover`
-to restore the previous directory under the upgrade lock and clear application
+to recover known safe states under the upgrade lock and clear application
 caches, without contacting GitHub. A direct subsequent upgrade recovers prepared exchanges first; uncertain artisan phases require explicit operator recovery.
 Do not delete the journal or staging tree manually: they identify the old version.
 Database migrations are additive and are never reversed by directory recovery.
@@ -119,7 +119,7 @@ migrations. Once a successful migration is recorded, recovery keeps the new code
 retries cache clearing and publishes the old tree as a backup before deleting the
 journal. An uncertain migration requires verification that all upgrade artisan
 children have stopped and that the database is compatible with directory rollback,
-then `--recover --confirm-children-stopped`. A recorded PID that still exists blocks
+then explicitly confirm completed/reconciled migrations with `--recover --confirm-children-stopped --confirm-migrations-complete` to retain new code. A recorded PID that still exists blocks
 recovery even with confirmation. If database compatibility is uncertain, restore
 matching code and database backups manually. `--check` only needs curl; `--recover`
 does not require curl or zip. Normal upgrades need all documented prerequisites.
@@ -151,3 +151,11 @@ caches. Automated upgrades and recovery refuse to modify code until this setup i
 acknowledged. CLI operators may instead pass `--workers-drained` after performing
 the same external drain/restart. The setting attests to deployment setup; it does
 not itself restart workers. Repeat the drain if deploying code that bypasses the gate.
+
+An on-disk `migration_pending` phase is ambiguous even if children have stopped:
+it may include completed migrations whose commit-marker write failed. Recovery
+never rolls old code over that state. Manually repair or verify the database first,
+then use `--recover --confirm-children-stopped --confirm-migrations-complete` to
+keep the new code and finish forward. Unknown journal phases are rejected without
+changing files. Recovery-time child failures retain inherited locks and record the
+child PID in the journal, just like failures during a fresh upgrade.

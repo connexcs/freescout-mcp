@@ -166,6 +166,9 @@ final class Upgrader
             $this->pruneBackups();
 
             return ['from' => $installed, 'to' => $release->version, 'backup' => $backup];
+        } catch (UnstoppedProcessException $exception) {
+            $retainChildLock = true;
+            $this->recordUnstoppedRecoveryChild($exception);
         } finally {
             $lock->release(!$retainChildLock);
             $this->activeLock = null; $this->trafficLock = null;
@@ -175,19 +178,23 @@ final class Upgrader
     }
 
     /** Explicit operator recovery does not contact GitHub or require a newer release. */
-    public function recover(bool $confirmedChildrenStopped = false): void
+    public function recover(bool $confirmedChildrenStopped = false, bool $confirmedMigrationsComplete = false): void
     {
         $this->preflight();
         $lock = new UpgradeLock($this->lockPath);
         $lock->acquire();
         $this->activeLock = $lock->handle();
         if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle($this->activeLock); }
+        $retainChildLock = false;
         try {
             $lock->acquireTrafficWrite(); $this->trafficLock = $lock->trafficHandle();
             if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle($this->activeLock, $this->trafficLock); }
-            $this->recoverInterruptedSwap($confirmedChildrenStopped);
+            $this->recoverInterruptedSwap($confirmedChildrenStopped, $confirmedMigrationsComplete);
+        } catch (UnstoppedProcessException $exception) {
+            $retainChildLock = true;
+            $this->recordUnstoppedRecoveryChild($exception);
         } finally {
-            $lock->release(); $this->activeLock = null; $this->trafficLock = null;
+            $lock->release(!$retainChildLock); $this->activeLock = null; $this->trafficLock = null;
             if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle(null); }
         }
     }
@@ -246,11 +253,14 @@ final class Upgrader
     }
 
     /** Called under the stable exclusive lock, before version checks or another swap. */
-    private function recoverInterruptedSwap(bool $confirmedChildrenStopped = false): void
+    private function recoverInterruptedSwap(bool $confirmedChildrenStopped = false, bool $confirmedMigrationsComplete = false): void
     {
         $path = $this->lockPath.'.journal';
         if (!is_file($path)) { return; }
         $state = json_decode((string) file_get_contents($path), true);
+        if (!is_array($state) || !in_array($state['phase'] ?? null, ['prepared', 'migration_pending', 'migrated'], true)) {
+            throw new UpgradeException('Invalid recovery journal phase; manual reconciliation is required.');
+        }
         $staged = is_array($state) ? ($state['staged'] ?? '') : '';
         $work = realpath($this->workDir);
         $real = is_string($staged) ? realpath($staged) : false;
@@ -266,10 +276,17 @@ final class Upgrader
         if (isset($state['pid']) && is_dir('/proc/'.(int) $state['pid'])) {
             throw new UpgradeException('Recorded artisan PID still exists; stop it before recovery.');
         }
-        if (($state['phase'] ?? '') === 'migration_pending' || ($state['uncertain_child'] ?? false)) {
-            if (!$confirmedChildrenStopped) {
-                throw new UpgradeException('Interrupted artisan work requires operator verification of stopped children and database compatibility. Then use --recover --confirm-children-stopped.');
+        if (($state['uncertain_child'] ?? false) && !$confirmedChildrenStopped) {
+            throw new UpgradeException('Interrupted artisan work requires operator verification of stopped children before --recover --confirm-children-stopped.');
+        }
+        if ($state['phase'] === 'migration_pending') {
+            // This also represents a successful migration whose commit-marker write failed.
+            // Never infer that old code is compatible from this ambiguous durable state.
+            if (!$confirmedChildrenStopped || !$confirmedMigrationsComplete || $this->installedVersion() !== $state['to']) {
+                throw new UpgradeException('Manual reconciliation required: uncertain migration phases cannot roll back automatically. Repair/verify the database, then retain new code using --recover --confirm-children-stopped --confirm-migrations-complete.');
             }
+            $state['phase'] = 'migrated';
+            $this->writeJournal($state);
         }
         if (($state['phase'] ?? '') === 'migrated') {
             $this->artisan(['freescout:clear-cache'], 120);
@@ -285,6 +302,17 @@ final class Upgrader
         }
         $this->artisan(['freescout:clear-cache'], 120);
         $this->clearJournal();
+    }
+
+    private function recordUnstoppedRecoveryChild(UnstoppedProcessException $exception): void
+    {
+        $path = $this->lockPath.'.journal';
+        $state = is_file($path) ? json_decode((string) file_get_contents($path), true) : null;
+        if (is_array($state)) {
+            $state['pid'] = $exception->pid; $state['uncertain_child'] = true;
+            $this->writeJournal($state);
+        }
+        throw new UpgradeException($exception->getMessage().' Recovery journal and child locks retained.', 0, $exception);
     }
 
     /** Archive publication is idempotent and remains journaled across process death. */
