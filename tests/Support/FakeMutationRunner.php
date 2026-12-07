@@ -11,7 +11,7 @@ final class FakeMutationRunner implements MutationRunner
 
     public function execute(string $tool, string $targetType, int $targetId, string $key, array $requestData, array $safeMeta, callable $operation): array
     {
-        $this->executions[] = compact('tool', 'targetType', 'targetId', 'key', 'safeMeta');
+        $this->executions[] = compact('tool', 'targetType', 'targetId', 'key', 'requestData', 'safeMeta');
         $result = $operation();
         $result['replayed'] = false;
         return $result;

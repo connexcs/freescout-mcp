@@ -66,10 +66,15 @@ final class MutationToolService
             $id = $this->id($arguments, 'ticket_id');
             $body = $this->body($arguments);
             $key = $this->key($arguments);
-            $cc = $this->emails($arguments, 'cc');
-            $bcc = $this->emails($arguments, 'bcc');
-            return $this->executor->execute($tool, 'ticket', $id, $key, $arguments, ['body_length' => mb_strlen($body), 'cc_count' => count($cc), 'bcc_count' => count($bcc), 'externally_visible' => false], function () use ($id, $body, $cc, $bcc) {
-                return $this->repository->createDraftReply($id, $body, $cc, $bcc);
+            $cc = array_key_exists('cc', $arguments) ? $this->emails($arguments, 'cc') : null;
+            $bcc = array_key_exists('bcc', $arguments) ? $this->emails($arguments, 'bcc') : null;
+            $to = array_key_exists('to', $arguments) ? $this->emails($arguments, 'to') : null;
+            if ([] === $to) { throw new ToolCallException('TO must contain at least one address.'); }
+            $format = $arguments['body_format'] ?? 'plain';
+            if (!is_string($format) || !in_array($format, ['plain', 'markdown'], true)) { throw new ToolCallException('body_format must be plain or markdown.'); }
+            if (!mb_check_encoding($body, 'UTF-8')) { throw new ToolCallException('body must be valid UTF-8.'); }
+            return $this->executor->execute($tool, 'ticket', $id, $key, $arguments, ['body_length' => mb_strlen($body), 'cc_count' => null === $cc ? null : count($cc), 'bcc_count' => null === $bcc ? null : count($bcc), 'to_count' => null === $to ? null : count($to), 'body_format' => $format, 'externally_visible' => false], function () use ($id, $body, $cc, $bcc, $to, $format) {
+                return $this->repository->createDraftReply($id, $body, $cc, $bcc, $to, $format);
             });
         });
     }
@@ -223,7 +228,7 @@ final class MutationToolService
     /** @return string[] */
     private function emails(array $arguments, string $name): array
     {
-        $values = $arguments[$name] ?? [];
+        $values = array_key_exists($name, $arguments) ? $arguments[$name] : [];
         if (!is_array($values) || count($values) > 50) {
             throw new ToolCallException($name.' must contain at most 50 email addresses.');
         }

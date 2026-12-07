@@ -61,7 +61,7 @@ $schema->create('emails', function ($table) {
 $schema->create('conversations', function ($table) {
     $table->increments('id'); $table->integer('number'); $table->integer('threads_count')->default(0);
     $table->integer('type')->default(1); $table->integer('status')->default(1); $table->integer('state')->default(2); $table->integer('folder_id')->default(0);
-    $table->string('subject')->nullable(); $table->string('customer_email')->nullable(); $table->string('preview')->default('');
+    $table->text('cc')->nullable(); $table->text('bcc')->nullable(); $table->string('subject')->nullable(); $table->string('customer_email')->nullable(); $table->string('preview')->default('');
     $table->boolean('has_attachments')->default(false); $table->integer('mailbox_id'); $table->integer('user_id')->nullable();
     $table->integer('customer_id')->nullable(); $table->integer('created_by_user_id')->nullable();
     $table->integer('source_via')->default(2); $table->integer('source_type')->default(2); $table->boolean('read_by_user')->default(true);
@@ -237,6 +237,28 @@ if (null !== $unassigned['assignee_id']) {
 $draft = $mutationTools->createDraftReply(['ticket_id' => $ticketA, 'body' => 'AUDIT-DRAFT-BODY', 'cc' => ['AUDIT-RECIPIENT@example.test'], 'idempotency_key' => 'draft-integration-001']);
 if ($draft['sent'] || \App\Thread::STATE_DRAFT !== (int) \DB::table('threads')->where('id', $draft['thread_id'])->value('state')) {
     throw new \RuntimeException('Draft mutation sent or published a reply.');
+}
+// Draft recipient defaults follow the established outbound exchange; no send path runs.
+$outboundId = \DB::table('threads')->insertGetId(['conversation_id' => $ticketA, 'type' => \App\Thread::TYPE_MESSAGE, 'source_via' => \App\Thread::PERSON_USER, 'state' => \App\Thread::STATE_PUBLISHED, 'body' => 'Prior reply', 'to' => json_encode(['established@example.test']), 'cc' => json_encode(['prior-copy@example.test']), 'bcc' => json_encode(['prior-blind@example.test'])]);
+\DB::table('threads')->insert(['conversation_id' => $ticketA, 'type' => \App\Thread::TYPE_MESSAGE, 'source_via' => \App\Thread::PERSON_CUSTOMER, 'state' => \App\Thread::STATE_PUBLISHED, 'body' => 'Inbound reply', 'to' => json_encode(['support-mailbox@example.test'])]);
+$draftArguments = ['ticket_id' => $ticketA, 'body' => "**Bold**\n\n```\n<script>unsafe</script>\n```", 'body_format' => 'markdown', 'cc' => [], 'idempotency_key' => 'markdown-integration-01'];
+$formatted = $mutationTools->createDraftReply($draftArguments);
+$saved = \App\Thread::findOrFail($formatted['thread_id']);
+if (['established@example.test'] !== $saved->getToArray() || [] !== $saved->getCcArray() || [] !== $saved->getBccArray() || !str_contains($saved->body, '<strong>Bold</strong>') || !str_contains($saved->body, '<pre>') || str_contains($saved->body, '<script>') || (int) $saved->state !== \App\Thread::STATE_DRAFT) {
+    throw new \RuntimeException('Markdown editor HTML or inherited recipients failed.');
+}
+$conversationRecipients = \App\Conversation::findOrFail($ticketA);
+$conversationRecipients->setCc([]); $conversationRecipients->setBcc([]); $conversationRecipients->save();
+$emptyInherited = $mutationTools->createDraftReply(['ticket_id' => $ticketA, 'body' => 'No resurrected copies', 'idempotency_key' => 'draft-empty-inherited-01']);
+$emptySaved = \App\Thread::findOrFail($emptyInherited['thread_id']);
+if ([] !== $emptySaved->getCcArray() || [] !== $emptySaved->getBccArray()) { throw new \RuntimeException('Empty native recipients resurrected stale outbound addresses.'); }
+$replayedDraft = $mutationTools->createDraftReply($draftArguments);
+if (!$replayedDraft['replayed'] || $formatted['thread_id'] !== $replayedDraft['thread_id']) { throw new \RuntimeException('Formatted draft retry duplicated a draft.'); }
+try {
+    $mutationTools->createDraftReply(array_merge($draftArguments, ['to' => ['changed@example.test']]));
+    throw new \RuntimeException('Recipient override did not change idempotency fingerprint.');
+} catch (\Mcp\Exception\ToolCallException $exception) {
+    if ('Idempotency key was already used with different arguments.' !== $exception->getMessage()) { throw $exception; }
 }
 try {
     $mutationTools->addNote(['ticket_id' => $ticketB, 'body' => 'AUDIT-FORBIDDEN-BODY', 'idempotency_key' => 'denied-integration-01']);
