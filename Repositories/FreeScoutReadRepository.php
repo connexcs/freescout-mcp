@@ -8,11 +8,13 @@ use App\Mailbox;
 use App\Thread;
 use App\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Mcp\Exception\ToolCallException;
 use Modules\McpServer\Contracts\ReadRepository;
 use Modules\McpServer\Security\McpRequestContext;
 use Modules\McpServer\Support\PageCursor;
+use Modules\McpServer\Support\ThreadBodyText;
 
 final class FreeScoutReadRepository implements ReadRepository
 {
@@ -214,8 +216,12 @@ final class FreeScoutReadRepository implements ReadRepository
         $creator = null;
         if ($thread->created_by_user) { $creator = ['type' => 'user', 'id' => (int) $thread->created_by_user->id, 'name' => trim((string) $thread->created_by_user->getFullName())]; }
         elseif ($thread->created_by_customer) { $creator = ['type' => 'customer', 'id' => (int) $thread->created_by_customer->id, 'name' => trim((string) $thread->created_by_customer->getFullName())]; }
-        $body = mb_substr((string) $thread->getBodyAsText(['width' => 0]), 0, 50000);
-        return ['id' => (int) $thread->id, 'type' => Thread::$types[$thread->type] ?? 'unknown', 'body' => $body, 'from' => $thread->from ?: null, 'to' => $this->addressList($thread->to), 'cc' => $this->addressList($thread->cc), 'creator' => $creator,
+        $body = ThreadBodyText::convert((string) $thread->body, function () use ($thread) {
+            return $thread->getBodyAsText(['width' => 0]);
+        }, (int) $thread->id, function (array $context) {
+            Log::warning('MCP thread body conversion failed; using plain-text fallback.', $context);
+        });
+        return ['id' => (int) $thread->id, 'type' => Thread::$types[$thread->type] ?? 'unknown', 'body' => $body['body'], 'body_fallback' => $body['body_fallback'], 'from' => $thread->from ?: null, 'to' => $this->addressList($thread->to), 'cc' => $this->addressList($thread->cc), 'creator' => $creator,
             'attachments' => $thread->attachments->map(function ($attachment) { return ['id' => (int) $attachment->id, 'name' => (string) $attachment->file_name, 'mime_type' => $attachment->mime_type ?: null, 'size' => isset($attachment->size) ? (int) $attachment->size : null]; })->values()->all(), 'created_at' => $this->date($thread->created_at)];
     }
     private function addressList($value): array { if (is_array($value)) { return array_values($value); } $decoded = json_decode((string) $value, true); return is_array($decoded) ? array_values($decoded) : []; }
