@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.0 — 2026-12-07
+
 ### Added
 
 - Tag edits support incremental add/remove, case-insensitive normalization, and

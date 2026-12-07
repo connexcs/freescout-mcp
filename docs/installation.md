@@ -12,11 +12,17 @@ The release ZIP already contains production Composer dependencies. Do not run Co
 
 ## Install the release ZIP
 
+Download `McpServer-<version>.zip` and `McpServer-<version>.zip.sha256` from the repository's GitHub Releases page and verify the archive before use:
+
+```bash
+sha256sum -c McpServer-1.1.0.zip.sha256
+```
+
 The archive contains one top-level `McpServer` directory. For a FreeScout installation at `/var/www/html`:
 
 ```bash
 cd /var/www/html
-unzip /path/to/McpServer-1.0.0.zip -d Modules
+unzip /path/to/McpServer-1.1.0.zip -d Modules
 test -f Modules/McpServer/module.json
 test -f Modules/McpServer/vendor/autoload.php
 ```
