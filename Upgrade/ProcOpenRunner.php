@@ -27,6 +27,7 @@ final class ProcOpenRunner implements ProcessRunner
         $exitCode = -1;
         $deadline = time() + $timeoutSeconds;
         $timedOut = false;
+        $abandoned = false;
 
         while (true) {
             $status = proc_get_status($process);
@@ -41,9 +42,15 @@ final class ProcOpenRunner implements ProcessRunner
                 break;
             }
             if (time() > $deadline) {
-                proc_terminate($process, 9);
                 $timedOut = true;
                 $exitCode = 124;
+                // Hosts commonly list proc_terminate in disable_functions; then the
+                // process cannot be stopped and is abandoned instead.
+                if (function_exists('proc_terminate')) {
+                    proc_terminate($process, 9);
+                } else {
+                    $abandoned = true;
+                }
 
                 break;
             }
@@ -56,10 +63,12 @@ final class ProcOpenRunner implements ProcessRunner
             $output = substr($output.$rest, -self::MAX_OUTPUT_BYTES);
         }
         fclose($pipes[1]);
-        proc_close($process);
+        if (!$abandoned) {
+            proc_close($process); // waits for the (now terminated) process; skipped when it could not be stopped
+        }
 
         if ($timedOut) {
-            $output .= "\n[timed out after ".$timeoutSeconds.'s]';
+            $output .= "\n[timed out after ".$timeoutSeconds.'s'.($abandoned ? '; proc_terminate is disabled, so the process was left running' : '').']';
         }
 
         return [$exitCode, $output];
