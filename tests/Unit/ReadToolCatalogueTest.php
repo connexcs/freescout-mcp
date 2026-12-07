@@ -19,7 +19,7 @@ final class ReadToolCatalogueTest extends TestCase
         $tools = $body['result']['tools'];
         $names = array_column($tools, 'name');
 
-        self::assertCount(9, $tools);
+        self::assertCount(10, $tools);
         self::assertSame('freescout_get_ticket', $tools[0]['name']);
         self::assertContains('freescout_get_ticket_tags', $names);
         self::assertContains('freescout_search_tags', $names);
