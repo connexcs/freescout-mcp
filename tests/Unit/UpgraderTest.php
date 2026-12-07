@@ -105,7 +105,7 @@ final class UpgraderTest extends TestCase
             file_put_contents($staged.'/vendor/autoload.php', '<?php');
             $journal = $this->root.'/storage/framework/mcpserver-upgrade.lock.journal';
             if (!is_dir(dirname($journal))) { mkdir(dirname($journal), 0775, true); }
-            file_put_contents($journal, json_encode(['module' => $this->module, 'staged' => $staged, 'from' => '1.1.0', 'to' => '1.2.0']));
+            file_put_contents($journal, json_encode(['module' => $this->module, 'staged' => $staged, 'from' => '1.1.0', 'to' => '1.2.0', 'phase' => 'prepared']));
             if ($swapped) { \Modules\McpServer\Upgrade\DirectoryExchange::swap($this->module, $staged); }
             self::assertTrue(UpgradeLock::isSwapping(substr($journal, 0, -8)));
             // A new upgrader instance models restart after the original process died.
@@ -196,34 +196,18 @@ final class UpgraderTest extends TestCase
         self::assertSame(['.', '..', 'McpServer'], scandir($this->root.'/Modules'), 'no stray directory in Modules/');
     }
 
-    public function testMigrationFailureRequiresVerifiedRecoveryBeforeRollback(): void
+    public function testMigrationFailureRequiresReconciliationAndNeverRollsBackPendingSchema(): void
     {
         $this->runner->failOn = 'migrate';
-
-        try {
-            $this->upgrader()->upgrade($this->release, $this->log());
-            self::fail('expected a failure');
-        } catch (UpgradeException $e) {
-            self::assertStringContainsString('artisan migrate failed', $e->getMessage());
-            self::assertStringContainsString('Journal retained', $e->getMessage());
-        }
-
+        try { $this->upgrader()->upgrade($this->release, $this->log()); self::fail('Expected migration failure.'); }
+        catch (UpgradeException $exception) { self::assertStringContainsString('Journal retained', $exception->getMessage()); }
+        try { $this->upgrader()->recover(true); self::fail('Child confirmation is not database reconciliation.'); }
+        catch (UpgradeException $exception) { self::assertStringContainsString('Manual reconciliation', $exception->getMessage()); }
         self::assertSame('1.2.0', $this->installedVersionOnDisk());
         self::assertCount(1, $this->runner->commands);
-        try {
-            $this->upgrader()->recover();
-            self::fail('Uncertain migrations require verification.');
-        } catch (UpgradeException $exception) { self::assertStringContainsString('operator verification', $exception->getMessage()); }
-        $this->upgrader()->recover(true);
-        self::assertSame('1.1.0', $this->installedVersionOnDisk());
-        self::assertFileExists($this->module.'/old-marker.txt');
-        self::assertFileDoesNotExist($this->module.'/new-marker.txt');
-        self::assertSame(['.', '..', 'McpServer'], scandir($this->root.'/Modules'));
+        $this->upgrader()->recover(true, true);
+        self::assertSame('1.2.0', $this->installedVersionOnDisk());
         self::assertFalse(UpgradeLock::isSwapping($this->root.'/storage/framework/mcpserver-upgrade.lock'));
-        self::assertSame([], glob($this->root.'/storage/app/mcpserver/backups/*'), 'the restored backup is no longer a backup');
-
-        $last = end($this->runner->commands);
-        self::assertSame('freescout:clear-cache', $last[2], 'cache is cleared again after the rollback');
     }
 
     public function testUnexpectedMigrationErrorsRequireVerifiedRecovery(): void
@@ -331,6 +315,52 @@ final class UpgraderTest extends TestCase
         $this->upgrader()->recover();
         self::assertFileDoesNotExist($lock.'.journal');
         self::assertFalse(UpgradeLock::isSwapping($lock));
+    }
+
+    public function testLostPostMigrationCommitMarkerCannotAuthorizeOldCodeRollback(): void
+    {
+        $this->runner->failOn = 'freescout:clear-cache';
+        try { $this->upgrader()->upgrade($this->release, $this->log()); } catch (UpgradeException $expected) {}
+        $path = $this->root.'/storage/framework/mcpserver-upgrade.lock.journal';
+        $state = json_decode(file_get_contents($path), true);
+        // Reproduce the durable state if migration succeeded but publishing its marker failed.
+        $state['phase'] = 'migration_pending'; file_put_contents($path, json_encode($state));
+        $count = count($this->runner->commands);
+        try { $this->upgrader()->recover(true); self::fail('Ambiguous commit cannot authorize rollback.'); }
+        catch (UpgradeException $exception) { self::assertStringContainsString('Manual reconciliation', $exception->getMessage()); }
+        self::assertSame('1.2.0', $this->installedVersionOnDisk());
+        self::assertCount($count, $this->runner->commands);
+        self::assertFileExists($path);
+        $this->upgrader()->recover(true, true);
+        self::assertSame('1.2.0', $this->installedVersionOnDisk());
+        self::assertFileExists($state['backup'].'/old-marker.txt');
+    }
+
+    public function testUnknownJournalPhaseCannotInvokeArtisanOrChangeCode(): void
+    {
+        $path = $this->root.'/storage/framework/mcpserver-upgrade.lock.journal';
+        mkdir(dirname($path), 0775, true);
+        file_put_contents($path, json_encode(['phase' => 'future-or-corrupt']));
+        try { $this->upgrader()->recover(true, true); self::fail('Expected phase rejection.'); }
+        catch (UpgradeException $exception) { self::assertStringContainsString('Invalid recovery journal phase', $exception->getMessage()); }
+        self::assertSame([], $this->runner->commands);
+        self::assertSame('1.1.0', $this->installedVersionOnDisk());
+        self::assertFileExists($path);
+    }
+
+    public function testUnstoppedRecoveryChildIsRecordedAndRemainsGuarded(): void
+    {
+        $this->runner->failOn = 'freescout:clear-cache';
+        try { $this->upgrader()->upgrade($this->release, $this->log()); } catch (UpgradeException $expected) {}
+        $this->runner->onRun = function (): void { throw new \Modules\McpServer\Upgrade\UnstoppedProcessException(getmypid()); };
+        try { $this->upgrader()->recover(); self::fail('Expected blocked child recovery.'); }
+        catch (UpgradeException $exception) { self::assertStringContainsString('child locks retained', $exception->getMessage()); }
+        $path = $this->root.'/storage/framework/mcpserver-upgrade.lock.journal';
+        $state = json_decode(file_get_contents($path), true);
+        self::assertSame(getmypid(), $state['pid']);
+        self::assertTrue($state['uncertain_child']);
+        self::assertSame('1.2.0', $this->installedVersionOnDisk());
+        self::assertTrue(UpgradeLock::isSwapping(substr($path, 0, -8)));
     }
 
     public function testBadChecksumChangesNothing(): void

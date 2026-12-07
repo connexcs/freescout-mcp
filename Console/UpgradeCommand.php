@@ -11,8 +11,9 @@ final class UpgradeCommand extends Command
 {
     protected $signature = 'mcpserver:upgrade
         {--workers-drained : Confirm all HTTP workers predating the traffic gate were drained and restarted}
+        {--confirm-migrations-complete : Confirm manual database reconciliation; keep the new code for an uncertain migration}
         {--confirm-children-stopped : Confirm stopped artisan children and database compatibility for an uncertain interrupted migration}
-        {--recover : Restore the previous module after an interrupted upgrade, without contacting GitHub}
+        {--recover : Recover an interrupted upgrade without contacting GitHub}
         {--check : Only report the installed and the latest published version}
         {--yes : Do not ask for confirmation}';
 
@@ -34,7 +35,7 @@ final class UpgradeCommand extends Command
 
         try {
             if ($this->option('recover')) {
-                $upgrader->recover((bool) $this->option('confirm-children-stopped'));
+                $upgrader->recover((bool) $this->option('confirm-children-stopped'), (bool) $this->option('confirm-migrations-complete'));
                 $this->info('Recovery complete. Database migrations are not rolled back.');
                 return 0;
             }
