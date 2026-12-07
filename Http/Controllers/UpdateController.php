@@ -64,7 +64,7 @@ final class UpdateController extends Controller
             return $this->error(__('Could not queue the update job. Check the queue configuration.'));
         }
 
-        return $this->success(__('Update queued. FreeScout\'s queue worker starts it within about a minute.'));
+        return $this->success(__('Update queued. The configured background queue worker must be running to process it.'));
     }
 
     public function status()

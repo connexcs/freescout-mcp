@@ -35,7 +35,7 @@
                 @if ($mcpUpdate['notes'] !== '')
                     <pre class="margin-top-10" style="white-space: pre-wrap; max-height: 260px; overflow: auto;">{{ $mcpUpdate['notes'] }}</pre>
                 @endif
-                <p class="help-block">{{ __('The update runs in the queue worker and replaces the module files. It does not back up the database. The MCP endpoint is unavailable for a few seconds while files are swapped, and a failed update is rolled back automatically.') }}</p>
+                <p class="help-block">{{ __('The update runs in the queue worker and replaces the module files. It does not back up the database. FreeScout is temporarily unavailable during the critical update phase. Failed or interrupted migrations may leave new code installed and require administrator recovery; database changes are never rolled back automatically.') }}</p>
             @endif
         </div>
     </div>

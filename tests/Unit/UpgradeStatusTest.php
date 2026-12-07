@@ -86,6 +86,14 @@ final class UpgradeStatusTest extends TestCase
         $status->tryQueue('Ann');
     }
 
+    public function testFailedCallbackCannotCancelAnUnclaimedRequest(): void
+    {
+        $this->status->tryQueue('Ann'); $id = $this->status->queuedId();
+        self::assertFalse($this->status->failAborted($id, 111, 'unclaimed duplicate failed'));
+        self::assertSame('queued', $this->status->read()['state']);
+        self::assertTrue($this->status->claim($id, null, 222));
+    }
+
     public function testPersistenceFailureRejectsQueueing(): void
     {
         mkdir($this->dir.'/occupied');

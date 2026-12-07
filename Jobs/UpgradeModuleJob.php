@@ -7,6 +7,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Modules\McpServer\Upgrade\UpgraderFactory;
+use Modules\McpServer\Upgrade\WorkerTimeout;
 
 /**
  * Runs the module upgrade in FreeScout's queue worker (the CLI account that owns the
@@ -31,7 +32,14 @@ final class UpgradeModuleJob implements ShouldQueue
 
     public function handle()
     {
-        UpgraderFactory::service()->run($this->requestId);
+        if (!WorkerTimeout::isAvailable()) {
+            $status = UpgraderFactory::status();
+            if ($status->claim($this->requestId)) {
+                $status->forJob($this->requestId)->failed('The upgrade worker requires CLI PHP with PCNTL signal/alarm functions. Check the supervised queue worker configuration.');
+            }
+            return;
+        }
+        WorkerTimeout::run(function (): void { UpgraderFactory::service()->run($this->requestId); }, $this->timeout);
     }
 
     /** Called when the worker kills or aborts the job before it could record an outcome. */

@@ -106,8 +106,8 @@ final class UpgradeStatus
         if ($guard === null) { throw new UpgradeException('Cannot lock the upgrade status.'); }
         try {
             $current = $this->read();
-            if ('' === $id || $current['job_id'] !== $id || !in_array($current['state'], ['queued', 'running'], true)) { return false; }
-            if ('running' === $current['state'] && $current['worker_pid'] !== $workerPid) { return false; }
+            if ('' === $id || $current['job_id'] !== $id || 'running' !== $current['state']) { return false; }
+            if ($current['worker_pid'] !== $workerPid) { return false; }
             $current['state'] = 'failed'; $current['since'] = time(); $current['message'] = $message;
             $this->persist($current);
             return true;
