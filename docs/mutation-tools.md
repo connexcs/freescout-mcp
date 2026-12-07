@@ -93,8 +93,9 @@ DB_DATABASE=mcpserver_tag_concurrency_test DB_USERNAME=test DB_PASSWORD=local-te
 php scripts/freescout-tag-concurrency.php /path/to/freescout
 ```
 
-The script races two independent PHP/database connections on the same ticket, then
-races case variants of one new global name across different tickets. It verifies
+The script synchronizes two independent PHP/database connections at their actual
+SELECT FOR UPDATE attempts, verifies parent-held locks block acquisition, races
+conflicting replacements and checks that one complete set wins, then races case variants of one new global name across different tickets. It verifies
 blocked row-lock acquisition, preserved assignments, a single tag, and correct counters.
 It refuses a nonempty database; use a fresh database for each run.
 

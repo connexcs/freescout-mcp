@@ -24,8 +24,27 @@ $repository = static function () {
 
 if ('--worker' === ($argv[2] ?? null)) {
     try {
-        [$ticket, $name, $create, $directory, $label] = array_slice($argv, 3);
+        [$ticket, $namesJson, $create, $action, $directory, $label, $lockTable] = array_slice($argv, 3);
         $repo = $repository();
+        $recordAttempt = function ($query) use ($directory, $label, $lockTable) {
+            if ($query->from === $lockTable && !is_file($directory.'/'.$label.'-attempt')) {
+                file_put_contents($directory.'/'.$label.'-attempt.tmp', true === $query->lock ? 'for_update' : 'missing_lock');
+                rename($directory.'/'.$label.'-attempt.tmp', $directory.'/'.$label.'-attempt');
+            }
+        };
+        // Observe compilation before PDO executes the SELECT; query listeners fire only
+        // after a blocked query returns and cannot synchronize the actual lock attempt.
+        $grammar = new class($recordAttempt) extends \Illuminate\Database\Query\Grammars\MySqlGrammar {
+            private $observe;
+            public function __construct(callable $observe) { $this->observe = $observe; }
+            public function compileSelect(\Illuminate\Database\Query\Builder $query)
+            {
+                ($this->observe)($query);
+                return parent::compileSelect($query);
+            }
+        };
+        $grammar->setTablePrefix(\DB::connection()->getTablePrefix());
+        \DB::connection()->setQueryGrammar($grammar);
         \DB::listen(function ($query) use ($directory, $label) {
             if (str_contains($query->sql, 'for update')) {
                 file_put_contents($directory.'/'.$label.'-acquired', '1');
@@ -37,7 +56,7 @@ if ('--worker' === ($argv[2] ?? null)) {
             if (microtime(true) > $deadline) { throw new \RuntimeException('Worker start timeout.'); }
             usleep(10000);
         }
-        $repo->setTicketTags((int) $ticket, [$name], 'add', '1' === $create);
+        $repo->setTicketTags((int) $ticket, json_decode($namesJson, true, 512, JSON_THROW_ON_ERROR), $action, '1' === $create);
         exit(0);
     } catch (\Throwable $exception) { fwrite(STDERR, get_class($exception).': '.$exception->getMessage()."\n"); exit(1); }
 }
@@ -57,7 +76,7 @@ require dirname(__DIR__).'/Database/Migrations/2026_12_07_000000_create_mcpserve
 \DB::table('mailboxes')->insert(['id' => 1, 'name' => 'Test', 'email' => 'support@example.test']);
 \DB::table('customers')->insert(['id' => 1]);
 foreach ([1, 2] as $id) { \DB::table('conversations')->insert(['id' => $id, 'mailbox_id' => 1, 'customer_id' => 1]); }
-foreach (['alpha', 'beta'] as $name) {
+foreach (['alpha', 'beta', 'gamma', 'delta', 'anchor'] as $name) {
     $tagId = \DB::table('tags')->insertGetId(['name' => $name, 'counter' => 1]);
     \DB::table('conversation_tag')->insert(['conversation_id' => 2, 'tag_id' => $tagId]);
 }
@@ -70,7 +89,7 @@ $race = static function (array $operations, string $lockTable) {
     \DB::table($lockTable)->where('id', 1)->lockForUpdate()->first();
     try {
         foreach ($operations as $index => $operation) {
-            $command = array_merge([PHP_BINARY, __FILE__, $GLOBALS['root'], '--worker'], array_map('strval', $operation), [$directory, (string) $index]);
+            $command = [PHP_BINARY, __FILE__, $GLOBALS['root'], '--worker', (string) $operation[0], json_encode($operation[1], JSON_THROW_ON_ERROR), (string) $operation[2], $operation[3], $directory, (string) $index, $lockTable];
             $processes[$index] = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes[$index]);
             if (!is_resource($processes[$index])) { throw new \RuntimeException('Could not start worker.'); }
             fclose($pipes[$index][0]);
@@ -81,11 +100,21 @@ $race = static function (array $operations, string $lockTable) {
             usleep(10000);
         }
         file_put_contents($directory.'/go', '1');
-        // Both same-ticket workers must still be blocked by the conversation lock.
-        // Cross-ticket workers may acquire their conversation but not the catalogue.
+        $deadline = microtime(true) + 5;
+        while (!is_file($directory.'/0-attempt') || !is_file($directory.'/1-attempt')) {
+            if (microtime(true) > $deadline) { throw new \RuntimeException('Workers did not reach the expected lock attempt.'); }
+            usleep(10000);
+        }
+        foreach ([0, 1] as $index) {
+            if ('for_update' !== file_get_contents($directory.'/'.$index.'-attempt')) {
+                throw new \RuntimeException('Worker did not request SELECT FOR UPDATE on '.$lockTable.'.');
+            }
+        }
+        // Both workers have now reached the precise lock query. Neither may finish it
+        // while the parent holds the same row (conversation or catalogue singleton).
         usleep(500000);
-        if ('conversations' === $lockTable && (is_file($directory.'/0-acquired') || is_file($directory.'/1-acquired'))) {
-            throw new \RuntimeException('Conversation row was not locked before tag editing.');
+        if (is_file($directory.'/0-acquired') || is_file($directory.'/1-acquired')) {
+            throw new \RuntimeException('Worker acquired '.$lockTable.' before the parent released it.');
         }
     } finally { \DB::commit(); }
     foreach ($processes as $index => $process) {
@@ -96,11 +125,19 @@ $race = static function (array $operations, string $lockTable) {
     foreach (glob($directory.'/*') as $path) { unlink($path); } rmdir($directory);
 };
 
-$race([[1, 'alpha', 0], [1, 'beta', 0]], 'conversations');
+$race([[1, ['alpha'], 0, 'add'], [1, ['beta'], 0, 'add']], 'conversations');
 if (2 !== \DB::table('conversation_tag')->where('conversation_id', 1)->count()) { throw new \RuntimeException('Concurrent incremental edits lost an assignment.'); }
-$race([[1, 'Älpha concurrent', 1], [2, 'älPHA CONCURRENT', 1]], 'mcpserver_tag_locks');
+// Conflicting replacements must produce one complete requested set, never a union.
+$repository()->setTicketTags(1, ['anchor'], 'replace');
+$race([[1, ['alpha', 'gamma'], 0, 'replace'], [1, ['beta', 'delta'], 0, 'replace']], 'conversations');
+$finalNames = \DB::table('tags')->join('conversation_tag', 'conversation_tag.tag_id', '=', 'tags.id')
+    ->where('conversation_tag.conversation_id', 1)->orderBy('tags.name')->pluck('tags.name')->all();
+if (!in_array($finalNames, [['alpha', 'gamma'], ['beta', 'delta']], true)) {
+    throw new \RuntimeException('Concurrent replacements produced a partial or mixed final set.');
+}
+$race([[1, ['Älpha concurrent'], 1, 'add'], [2, ['älPHA CONCURRENT'], 1, 'add']], 'mcpserver_tag_locks');
 $created = \DB::table('tags')->whereRaw('LOWER(name) = ?', ['älpha concurrent'])->get();
 if (1 !== count($created) || 2 !== (int) $created[0]->counter || 2 !== \DB::table('conversation_tag')->where('tag_id', $created[0]->id)->count()) {
     throw new \RuntimeException('Concurrent global creation duplicated a tag or lost an assignment.');
 }
-fwrite(STDOUT, "Two-connection concurrent tag edits and case-insensitive global creation passed.\n");
+fwrite(STDOUT, "Two-connection lock attempts, conflicting replacements, incremental edits, and case-insensitive global creation passed.\n");
