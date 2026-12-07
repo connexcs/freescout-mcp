@@ -92,7 +92,7 @@ The command takes the latest non-draft, non-prerelease GitHub Release of `connex
 
 Administrators can also update from **Settings → MCP Server → Module Updates**. **Check for updates** looks up the latest release (the result is remembered for six hours; opening the page never contacts GitHub). When a newer release exists, **Update Now** asks for confirmation and queues a job; FreeScout's queue worker (started by the usual `schedule:run` cron, as the account that owns the files) runs the same steps as the command above within about a minute, and the page shows progress and the result. The button is unavailable when `QUEUE_DRIVER` is `sync` (the update must not run inside a web request), while another update is running, or when nothing newer is published. The web process itself never replaces files or runs `artisan`.
 
-Requirements: the PHP `curl` and `zip` extensions, `proc_open` not listed in `disable_functions`, and write access to `Modules/`. If `proc_terminate` is also disabled (common on shared hosting), a hung `artisan` step cannot be killed after its timeout, so the command gives up waiting and rolls back while that process may still be running. The endpoint answers `503` with `Retry-After` only while the directory is being swapped. The checksum proves the download matches the published file; it does not protect against a compromised repository, so the trust anchor is the `connexcs/freescout-mcp` GitHub repository.
+Requirements: the PHP `curl` and `zip` extensions, `proc_open` not listed in `disable_functions`, and write access to `Modules/`. If `proc_terminate` is also disabled (common on shared hosting), a hung `artisan` step cannot be killed after its timeout, the journal and new tree are retained for operator recovery; rollback never starts while that child may still be running. The endpoint answers `503` with `Retry-After` while an upgrade journal exists, including when interrupted recovery is needed. The checksum proves the download matches the published file; it does not protect against a compromised repository, so the trust anchor is the `connexcs/freescout-mcp` GitHub repository.
 
 Migrations preserve existing personal tokens, OAuth connections, idempotency rows, and audit rows. Never roll back only the database migrations while running newer module code. For a rollback, restore both the previous module directory and its matching database backup.
 
@@ -121,3 +121,13 @@ Do not delete the journal or staging tree manually: they identify the old versio
 Database migrations are additive and are never reversed by directory recovery.
 The journal protects against process interruption; filesystem durability after
 power loss depends on the host filesystem and its storage guarantees.
+
+Recovery distinguishes prepared exchanges, uncertain artisan execution and committed
+migrations. Once a successful migration is recorded, recovery keeps the new code,
+retries cache clearing and publishes the old tree as a backup before deleting the
+journal. An uncertain migration requires verification that all upgrade artisan
+children have stopped and that the database is compatible with directory rollback,
+then `--recover --confirm-children-stopped`. A recorded PID that still exists blocks
+recovery even with confirmation. If database compatibility is uncertain, restore
+matching code and database backups manually. `--check` only needs curl; `--recover`
+does not require curl or zip. Normal upgrades need all documented prerequisites.

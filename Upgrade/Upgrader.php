@@ -118,28 +118,33 @@ final class Upgrader
             // Probe the real host/filesystem before recording intent or touching live files.
             mkdir($jobDir.'/probe-a'); mkdir($jobDir.'/probe-b');
             DirectoryExchange::swap($jobDir.'/probe-a', $jobDir.'/probe-b');
-            $this->writeJournal(['module' => $this->moduleDir, 'staged' => $staged, 'from' => $installed, 'to' => $release->version]);
+            $state = ['module' => $this->moduleDir, 'staged' => $staged, 'backup' => $backup, 'from' => $installed, 'to' => $release->version, 'phase' => 'prepared'];
+            $this->writeJournal($state);
             $lock->setPhase('swap');
             try {
                 DirectoryExchange::swap($this->moduleDir, $staged);
                 $log('Swapped Modules/McpServer to '.$release->version.'.');
+                $state['phase'] = 'migration_pending'; $this->writeJournal($state);
                 $this->artisan(['migrate', '--force'], 300);
+                $state['phase'] = 'migrated'; $this->writeJournal($state);
                 $log('Migrations applied.');
                 $this->artisan(['freescout:clear-cache'], 120);
                 $log('Cache cleared.');
             } catch (\Throwable $e) {
-                $this->recoverInterruptedSwap();
+                if ($e instanceof UnstoppedProcessException) {
+                    $state['pid'] = $e->pid;
+                    $state['uncertain_child'] = true;
+                    $this->writeJournal($state);
+                    throw new UpgradeException($e->getMessage().' Journal retained; MCP stays at 503. Use --recover only after stopping the child and checking database compatibility.', 0, $e);
+                }
+                if ('migrated' === $state['phase']) {
+                    throw new UpgradeException('Migrations completed; new code retained. Run --recover to finish cache clearing and archival. '.$e->getMessage(), 0, $e);
+                }
+                $this->recoverInterruptedSwap(true);
                 try { $this->artisan(['freescout:clear-cache'], 120); } catch (\Throwable $ignored) {}
                 throw new UpgradeException('Upgrade failed ('.get_class($e).'): '.$e->getMessage().' Rolled back to '.$installed.'. The database was not rolled back.', 0, $e);
             }
-            // Successful migrations are the commit point. The journal is removed before
-            // archiving the old tree, so recovery never mistakes a completed update for one in flight.
-            $this->clearJournal();
-            $preserveWork = true;
-            if (!@rename($staged, $backup)) {
-                throw new UpgradeException('Upgrade completed, but cannot archive the old tree at '.$staged.'.');
-            }
-            $preserveWork = false;
+            $this->finalizeJournal($state);
             $lock->setPhase('done');
             $this->pruneBackups();
 
@@ -151,13 +156,13 @@ final class Upgrader
     }
 
     /** Explicit operator recovery does not contact GitHub or require a newer release. */
-    public function recover(): void
+    public function recover(bool $confirmedChildrenStopped = false): void
     {
         $this->preflight();
         $lock = new UpgradeLock($this->lockPath);
         $lock->acquire();
         try {
-            $this->recoverInterruptedSwap();
+            $this->recoverInterruptedSwap($confirmedChildrenStopped);
             $this->artisan(['freescout:clear-cache'], 120);
         } finally { $lock->release(); }
     }
@@ -213,7 +218,7 @@ final class Upgrader
     }
 
     /** Called under the stable exclusive lock, before version checks or another swap. */
-    private function recoverInterruptedSwap(): void
+    private function recoverInterruptedSwap(bool $confirmedChildrenStopped = false): void
     {
         $path = $this->lockPath.'.journal';
         if (!is_file($path)) { return; }
@@ -221,9 +226,26 @@ final class Upgrader
         $staged = is_array($state) ? ($state['staged'] ?? '') : '';
         $work = realpath($this->workDir);
         $real = is_string($staged) ? realpath($staged) : false;
+        if (is_array($state) && ($state['phase'] ?? '') === 'migrated' && !$real) {
+            $this->finalizeJournal($state);
+            return;
+        }
         if (!is_array($state) || ($state['module'] ?? '') !== $this->moduleDir || !$work || !$real
             || is_link($staged) || strpos($real.'/', $work.'/') !== 0 || !isset($state['from'], $state['to'])) {
             throw new UpgradeException('Invalid recovery journal; operator recovery is required.');
+        }
+        if (isset($state['pid']) && is_dir('/proc/'.(int) $state['pid'])) {
+            throw new UpgradeException('Recorded artisan PID still exists; stop it before recovery.');
+        }
+        if (($state['phase'] ?? '') === 'migration_pending' || ($state['uncertain_child'] ?? false)) {
+            if (!$confirmedChildrenStopped) {
+                throw new UpgradeException('Interrupted artisan work requires operator verification of stopped children and database compatibility. Then use --recover --confirm-children-stopped.');
+            }
+        }
+        if (($state['phase'] ?? '') === 'migrated') {
+            $this->artisan(['freescout:clear-cache'], 120);
+            $this->finalizeJournal($state);
+            return;
         }
         $liveVersion = $this->installedVersion();
         $manifest = json_decode((string) file_get_contents($staged.'/module.json'), true);
@@ -231,6 +253,31 @@ final class Upgrader
             DirectoryExchange::swap($this->moduleDir, $staged);
         } elseif ($liveVersion !== $state['from'] || ($manifest['version'] ?? '') !== $state['to']) {
             throw new UpgradeException('Recovery versions do not match; operator recovery is required.');
+        }
+        $this->clearJournal();
+    }
+
+    /** Archive publication is idempotent and remains journaled across process death. */
+    private function finalizeJournal(array $state): void
+    {
+        $backup = $state['backup'] ?? '';
+        $staged = $state['staged'] ?? '';
+        $root = realpath($this->backupDir);
+        if (($state['module'] ?? '') !== $this->moduleDir || $this->installedVersion() !== ($state['to'] ?? null)
+            || !is_string($backup) || !$root || realpath(dirname($backup)) !== $root || is_link($backup)
+            || !is_string($staged) || is_link($staged)) {
+            throw new UpgradeException('Invalid completion journal; operator recovery is required.');
+        }
+        if (!is_dir($backup)) {
+            $work = realpath($this->workDir); $source = realpath($staged);
+            if (!$work || !$source || strpos($source.'/', $work.'/') !== 0
+                || !@rename($staged, $backup)) {
+                throw new UpgradeException('Cannot archive the previous module; completion journal retained.');
+            }
+        }
+        $manifest = json_decode((string) file_get_contents($backup.'/module.json'), true);
+        if (($manifest['version'] ?? null) !== ($state['from'] ?? null)) {
+            throw new UpgradeException('Backup version mismatch; completion journal retained.');
         }
         $this->clearJournal();
     }

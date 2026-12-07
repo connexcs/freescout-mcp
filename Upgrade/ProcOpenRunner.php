@@ -63,6 +63,16 @@ final class ProcOpenRunner implements ProcessRunner
             $output = substr($output.$rest, -self::MAX_OUTPUT_BYTES);
         }
         fclose($pipes[1]);
+        if ($timedOut && !$abandoned) {
+            $until = microtime(true) + 5;
+            do {
+                $last = proc_get_status($process);
+                if (!$last['running']) { break; }
+                usleep(50000);
+            } while (microtime(true) < $until);
+            $abandoned = $last['running'];
+        }
+        if ($abandoned) { throw new UnstoppedProcessException((int) $status['pid']); }
         if (!$abandoned) {
             proc_close($process); // waits for the (now terminated) process; skipped when it could not be stopped
         }
