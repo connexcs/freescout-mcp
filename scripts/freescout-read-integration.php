@@ -311,6 +311,26 @@ $maskedVisible = \DB::table('tags')->insertGetId(['name' => 'MASKED STRASSE', 'c
 $unmasked = $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['masked strasse'], 'action' => 'add', 'idempotency_key' => 'legacy-visible-001']);
 $unmaskedIds = array_column($unmasked['tags'], 'id');
 if (!in_array($maskedVisible, $unmaskedIds, true) || in_array($maskedHidden, $unmaskedIds, true)) { throw new \RuntimeException('Hidden legacy equivalent masked or replaced a visible tag.'); }
+// Many hidden legacy equivalents must use batched permission queries.
+$batchTagIds = [];
+for ($variant = 0; $variant < 400; ++$variant) {
+    $name = 'batchcase';
+    for ($letter = 0; $letter < strlen($name); ++$letter) {
+        if ($variant & (1 << $letter)) { $name[$letter] = strtoupper($name[$letter]); }
+    }
+    $batchTagIds[] = \DB::table('tags')->insertGetId(['name' => $name, 'counter' => 0]);
+}
+$batchVisible = $batchTagIds[399];
+\DB::table('conversation_tag')->insert(['conversation_id' => $ticketLimited, 'tag_id' => $batchVisible]);
+$visibilityQueries = 0; $countVisibilityQueries = true;
+\DB::listen(function ($query) use (&$visibilityQueries, &$countVisibilityQueries) {
+    if ($countVisibilityQueries && false !== stripos($query->sql, 'conversation_tag') && false !== stripos($query->sql, 'conversations')) { ++$visibilityQueries; }
+});
+$batchResult = $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['BATCHCASE'], 'action' => 'add', 'idempotency_key' => 'legacy-batch-001']);
+$countVisibilityQueries = false;
+if (!in_array($batchVisible, array_column($batchResult['tags'], 'id'), true) || $visibilityQueries > 10) { throw new \RuntimeException('Legacy visibility lookup was not batched or lost the visible equivalent.'); }
+\DB::table('conversation_tag')->whereIn('tag_id', $batchTagIds)->delete();
+\DB::table('tags')->whereIn('id', $batchTagIds)->delete();
 config(['mcpserver.tag_creation_enabled' => true]);
 try {
     $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['New global'], 'create_missing' => true, 'idempotency_key' => 'tag-integration-004']);

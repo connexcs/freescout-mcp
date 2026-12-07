@@ -417,29 +417,33 @@ final class FreeScoutMutationRepository implements MutationRepository
         $wanted = [];
         foreach ($names as $name) { $wanted[\Modules\McpServer\Support\TagEdit::key($name)] = true; }
         $found = []; $visibility = [];
-        $match = function ($row) use (&$wanted, &$found, &$visibility) {
-            $key = \Modules\McpServer\Support\TagEdit::key((string) $row->name);
-            if (!isset($wanted[$key])) { return; }
-            // Remember hidden rows so they can never be mistaken for absent names.
-            $found[$key] = $found[$key] ?? $row;
-            $id = (int) $row->id;
-            if (!array_key_exists($id, $visibility)) { $visibility[$id] = $this->tagVisibleToUser($id); }
-            if ($visibility[$id]) { $found[$key] = $row; unset($wanted[$key]); }
+        $match = function ($rows) use (&$wanted, &$found, &$visibility) {
+            $unchecked = [];
+            foreach ($rows as $row) {
+                $key = \Modules\McpServer\Support\TagEdit::key((string) $row->name);
+                $id = (int) $row->id;
+                if (isset($wanted[$key]) && !array_key_exists($id, $visibility)) { $unchecked[] = $id; }
+            }
+            $visible = $this->visibleTagIds($unchecked);
+            foreach ($unchecked as $id) { $visibility[$id] = isset($visible[$id]); }
+            foreach ($rows as $row) {
+                $key = \Modules\McpServer\Support\TagEdit::key((string) $row->name);
+                if (!isset($wanted[$key])) { continue; }
+                // Hidden rows remain existing names, but cannot mask visible equivalents.
+                $found[$key] = $found[$key] ?? $row;
+                if ($visibility[(int) $row->id]) { $found[$key] = $row; unset($wanted[$key]); }
+            }
         };
         // The native name index resolves exact names and case variants on common CI collations.
-        foreach (\DB::table('tags')->whereIn('name', $names)->orderBy('id')->limit(count($names))->get(['id', 'name']) as $row) {
-            $match($row);
-        }
+        $match(\DB::table('tags')->whereIn('name', $names)->orderBy('id')->limit(count($names))->get(['id', 'name']));
         $after = 0; $scanned = 0;
         $maximum = max(200, min(10000, (int) config('mcpserver.tag_lookup_scan_limit', 2000)));
         while ($wanted && $scanned < $maximum) {
             $size = min(200, $maximum - $scanned);
             $rows = \DB::table('tags')->where('id', '>', $after)->orderBy('id')->limit($size)->get(['id', 'name']);
             $scanned += count($rows);
-            foreach ($rows as $row) {
-                $match($row);
-                $after = (int) $row->id;
-            }
+            $match($rows);
+            foreach ($rows as $row) { $after = (int) $row->id; }
             if (count($rows) < $size) { break; }
         }
         if ($wanted && $scanned >= $maximum && \DB::table('tags')->where('id', '>', $after)->exists()) {
@@ -493,6 +497,24 @@ final class FreeScoutMutationRepository implements MutationRepository
         }
 
         return null;
+    }
+
+    /** Evaluate one catalogue batch in one query, retaining native conversation policy checks. */
+    private function visibleTagIds(array $tagIds): array
+    {
+        if (!$tagIds) { return []; }
+        $query = Conversation::query()
+            ->join('conversation_tag as mcp_tag_visibility', 'mcp_tag_visibility.conversation_id', '=', 'conversations.id')
+            ->whereIn('mcp_tag_visibility.tag_id', $tagIds)
+            ->select('conversations.*', 'mcp_tag_visibility.tag_id as mcp_visibility_tag_id');
+        $this->applyConversationAuthorization($query);
+        $visible = []; $conversationAccess = [];
+        foreach ($query->get() as $conversation) {
+            $id = (int) $conversation->id;
+            if (!array_key_exists($id, $conversationAccess)) { $conversationAccess[$id] = $this->user()->can('view', $conversation); }
+            if ($conversationAccess[$id]) { $visible[(int) $conversation->mcp_visibility_tag_id] = true; }
+        }
+        return $visible;
     }
 
     private function tagVisibleToUser(int $tagId): bool
