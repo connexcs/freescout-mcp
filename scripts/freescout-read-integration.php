@@ -289,6 +289,9 @@ if ([] !== $cleared['tags']) { throw new \RuntimeException('Empty replacement di
 foreach ($readTools->searchTags([])['items'] as $tag) {
     if (isset($tag['counter']) || $tag['id'] === $secretTag) { throw new \RuntimeException('Tag read disclosed global data.'); }
 }
+foreach (['tag-integration-004', 'tag-integration-007'] as $key) {
+    if (1 !== \DB::table('mcpserver_audit_logs')->where('idempotency_key', $key)->count()) { throw new \RuntimeException('Tag creation denial produced duplicate audit outcomes.'); }
+}
 $audits = \DB::table('mcpserver_audit_logs')->get();
 if (!$audits->contains('outcome', 'succeeded') || !$audits->contains('outcome', 'replayed') || !$audits->contains('outcome', 'denied') || !$audits->contains('outcome', 'validation_failed')) {
     throw new \RuntimeException('Mutation audit outcomes are incomplete.');
@@ -329,12 +332,21 @@ try {
 } catch (\Mcp\Exception\ToolCallException $exception) {
     if (!str_contains($exception->getMessage(), 'safe scan limit')) { throw $exception; }
 }
+if (1 !== \DB::table('mcpserver_audit_logs')->where('idempotency_key', 'bounded-tag-lookup-01')->count()) { throw new \RuntimeException('Lookup limit produced duplicate audit outcomes.'); }
 if (\DB::table('tags')->where('name', 'Never create from partial lookup')->exists()) { throw new \RuntimeException('Partial lookup mutated tags.'); }
 // The indexed fast path must still resolve an exact name beyond the fallback scan bound.
 $tailTag = \DB::table('tags')->insertGetId(['name' => 'Exact tail tag']);
 \DB::table('conversation_tag')->insert(['conversation_id' => $ticketA, 'tag_id' => $tailTag]);
 $tailEdit = $mutationTools->setTicketTags(['ticket_id' => $ticketLimited, 'tags' => ['Exact tail tag'], 'action' => 'add', 'idempotency_key' => 'bounded-tag-lookup-02']);
 if (!in_array($tailTag, array_column($tailEdit['tags'], 'id'), true)) { throw new \RuntimeException('Indexed exact-name lookup scanned the catalogue.'); }
+\Schema::drop('mcpserver_tag_locks');
+try {
+    $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Missing migration'], 'create_missing' => true, 'idempotency_key' => 'tag-migration-audit-01']);
+    throw new \RuntimeException('Missing creation migration was accepted.');
+} catch (\Mcp\Exception\ToolCallException $exception) {
+    if ($exception->getMessage() !== \Modules\McpServer\Support\TagEdit::MIGRATION_REQUIRED) { throw $exception; }
+}
+if (1 !== \DB::table('mcpserver_audit_logs')->where('idempotency_key', 'tag-migration-audit-01')->count()) { throw new \RuntimeException('Migration error produced duplicate audit outcomes.'); }
 $setUser($limited);
 
 $provider = new \Modules\McpServer\Providers\McpServerServiceProvider($app);

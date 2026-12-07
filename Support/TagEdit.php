@@ -6,6 +6,10 @@ use Mcp\Exception\ToolCallException;
 
 final class TagEdit
 {
+    public const CREATION_DENIED = 'Global tag creation requires an administrator and MCP_SERVER_TAG_CREATION_ENABLED.';
+    public const MIGRATION_REQUIRED = 'Run the MCP tag-lock migration before enabling tag creation.';
+    public const LOOKUP_LIMIT = 'Tag lookup exceeded its safe scan limit; use an existing exact name or ask an administrator to configure MCP_SERVER_TAG_LOOKUP_SCAN_LIMIT.';
+
     public static function names($tags, string $action): array
     {
         if (!in_array($action, ['add', 'remove', 'replace'], true)) { throw new ToolCallException('Invalid tag action.'); }

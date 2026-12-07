@@ -39,6 +39,25 @@ final class TagEditTest extends TestCase
         self::assertStringNotContainsString('Secret', json_encode($runner->executions[0]['safeMeta']));
     }
 
+    /** @dataProvider repositoryFailures */
+    public function testRepositoryFailuresAreOwnedByExecutorAudit(string $message): void
+    {
+        $repository = $this->createMock(\Modules\McpServer\Contracts\MutationRepository::class);
+        $repository->method('setTicketTags')->willThrowException(new ToolCallException($message));
+        $runner = new FakeMutationRunner();
+        try {
+            (new MutationToolService($repository, $runner))->setTicketTags(['ticket_id' => 7, 'tags' => ['priority'], 'idempotency_key' => 'audit-failure-001']);
+            self::fail('Expected repository failure.');
+        } catch (ToolCallException $exception) { self::assertSame($message, $exception->getMessage()); }
+        self::assertCount(1, $runner->executions);
+        self::assertSame([], $runner->validationFailures);
+    }
+
+    public static function repositoryFailures(): array
+    {
+        return [[TagEdit::CREATION_DENIED], [TagEdit::MIGRATION_REQUIRED], [TagEdit::LOOKUP_LIMIT]];
+    }
+
     /** @dataProvider invalidNames */
     public function testRejectsInvalidActionsAndNames($tags, string $action): void
     {

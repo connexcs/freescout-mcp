@@ -151,6 +151,9 @@ final class MutationToolService
                 'Ticket not found.', 'Mailbox not found.', 'Customer not found.', 'Customer email does not belong to customer.',
                 'Status already set.', 'Assignee already set.', 'Assignee is not available for this mailbox.',
                 'Ticket has no reply recipient.', 'Tags module is unavailable.',
+                \Modules\McpServer\Support\TagEdit::CREATION_DENIED,
+                \Modules\McpServer\Support\TagEdit::MIGRATION_REQUIRED,
+                \Modules\McpServer\Support\TagEdit::LOOKUP_LIMIT,
                 'Idempotency key was already used with different arguments.', 'An operation with this idempotency key is still in progress.',
             ], true) || 0 === strpos($message, 'Unknown tag: ');
             if (!$executorOwned) {

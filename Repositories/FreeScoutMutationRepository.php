@@ -301,13 +301,13 @@ final class FreeScoutMutationRepository implements MutationRepository
         return \DB::transaction(function () use ($ticketId, $tags, $action, $createMissing) {
             $normalized = \Modules\McpServer\Support\TagEdit::names($tags, $action);
             if ($createMissing && (!$this->user()->isAdmin() || !config('mcpserver.tag_creation_enabled', false))) {
-                throw new ToolCallException('Global tag creation requires an administrator and MCP_SERVER_TAG_CREATION_ENABLED.');
+                throw new ToolCallException(\Modules\McpServer\Support\TagEdit::CREATION_DENIED);
             }
             if ($createMissing) {
                 // A pre-existing singleton row serializes cross-ticket MCP tag creation, even
                 // on PostgreSQL where locking an absent tag cannot prevent another insert.
                 if (!\Schema::hasTable('mcpserver_tag_locks') || !\DB::table('mcpserver_tag_locks')->where('id', 1)->lockForUpdate()->first()) {
-                    throw new ToolCallException('Run the MCP tag-lock migration before enabling tag creation.');
+                    throw new ToolCallException(\Modules\McpServer\Support\TagEdit::MIGRATION_REQUIRED);
                 }
             }
             // Every MCP tag edit locks the conversation before reading its current assignments.
@@ -389,7 +389,7 @@ final class FreeScoutMutationRepository implements MutationRepository
         }
         if ($wanted && $scanned >= $maximum && \DB::table('tags')->where('id', '>', $after)->exists()) {
             // An incomplete catalogue must never be mistaken for an absent name.
-            throw new ToolCallException('Tag lookup exceeded its safe scan limit; use an existing exact name or ask an administrator to configure MCP_SERVER_TAG_LOOKUP_SCAN_LIMIT.');
+            throw new ToolCallException(\Modules\McpServer\Support\TagEdit::LOOKUP_LIMIT);
         }
         return $found;
     }
