@@ -212,9 +212,14 @@ $outboundId = \DB::table('threads')->insertGetId(['conversation_id' => $ticketA,
 $draftArguments = ['ticket_id' => $ticketA, 'body' => "**Bold**\n\n```\n<script>unsafe</script>\n```", 'body_format' => 'markdown', 'cc' => [], 'idempotency_key' => 'markdown-integration-01'];
 $formatted = $mutationTools->createDraftReply($draftArguments);
 $saved = \App\Thread::findOrFail($formatted['thread_id']);
-if (['established@example.test'] !== $saved->getToArray() || [] !== $saved->getCcArray() || ['prior-blind@example.test'] !== $saved->getBccArray() || !str_contains($saved->body, '<strong>Bold</strong>') || !str_contains($saved->body, '<pre>') || str_contains($saved->body, '<script>') || (int) $saved->state !== \App\Thread::STATE_DRAFT) {
+if (['established@example.test'] !== $saved->getToArray() || [] !== $saved->getCcArray() || [] !== $saved->getBccArray() || !str_contains($saved->body, '<strong>Bold</strong>') || !str_contains($saved->body, '<pre>') || str_contains($saved->body, '<script>') || (int) $saved->state !== \App\Thread::STATE_DRAFT) {
     throw new \RuntimeException('Markdown editor HTML or inherited recipients failed.');
 }
+$conversationRecipients = \App\Conversation::findOrFail($ticketA);
+$conversationRecipients->setCc([]); $conversationRecipients->setBcc([]); $conversationRecipients->save();
+$emptyInherited = $mutationTools->createDraftReply(['ticket_id' => $ticketA, 'body' => 'No resurrected copies', 'idempotency_key' => 'draft-empty-inherited-01']);
+$emptySaved = \App\Thread::findOrFail($emptyInherited['thread_id']);
+if ([] !== $emptySaved->getCcArray() || [] !== $emptySaved->getBccArray()) { throw new \RuntimeException('Empty native recipients resurrected stale outbound addresses.'); }
 $replayedDraft = $mutationTools->createDraftReply($draftArguments);
 if (!$replayedDraft['replayed'] || $formatted['thread_id'] !== $replayedDraft['thread_id']) { throw new \RuntimeException('Formatted draft retry duplicated a draft.'); }
 try {

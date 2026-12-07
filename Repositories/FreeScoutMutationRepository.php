@@ -89,8 +89,8 @@ final class FreeScoutMutationRepository implements MutationRepository
             ->orderBy('id', 'desc')->first();
         $recipients = \Modules\McpServer\Support\DraftRecipients::resolve($to, $cc, $bcc, [
             'to' => $outbound ? $outbound->getToArray() : (trim((string) $conversation->customer_email) !== '' ? [$conversation->customer_email] : []),
-            'cc' => null !== $conversation->cc ? $conversation->getCcArray() : ($outbound ? $outbound->getCcArray() : []),
-            'bcc' => null !== $conversation->bcc ? $conversation->getBccArray() : ($outbound ? $outbound->getBccArray() : []),
+            'cc' => \Schema::hasColumn('conversations', 'cc') ? $conversation->getCcArray() : ($outbound ? $outbound->getCcArray() : []),
+            'bcc' => \Schema::hasColumn('conversations', 'bcc') ? $conversation->getBccArray() : ($outbound ? $outbound->getBccArray() : []),
         ]);
         $html = \Modules\McpServer\Support\DraftBody::render($body, $bodyFormat);
         // Use the same sanitizer as the FreeScout editor, after safe Markdown rendering.
