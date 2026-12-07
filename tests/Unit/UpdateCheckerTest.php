@@ -47,7 +47,7 @@ final class UpdateCheckerTest extends TestCase
         self::assertSame('https://example.test/r', $state['page_url']);
         self::assertNull($state['error']);
 
-        $again = $checker->state(false, 5100);
+        $again = $checker->state(true, 5100);
         self::assertSame('1.2.0', $again['latest']);
         self::assertSame(1, $this->h->source->calls);
 
@@ -74,13 +74,15 @@ final class UpdateCheckerTest extends TestCase
         $checker->state(true, 1000);
 
         $this->h->source->error = new UpgradeException('GitHub is unreachable');
-        $state = $checker->state(true, 2000);
+        $state = $checker->state(true, 1000 + UpdateChecker::TTL_SECONDS);
 
         self::assertSame('1.2.0', $state['latest']);
         self::assertSame('GitHub is unreachable', $state['error']);
-        self::assertSame(2000, $state['checked_at']);
-        self::assertFalse($checker->isStale(2000 + UpdateChecker::ERROR_TTL_SECONDS - 1));
-        self::assertTrue($checker->isStale(2000 + UpdateChecker::ERROR_TTL_SECONDS));
+        self::assertSame(1000 + UpdateChecker::TTL_SECONDS, $state['checked_at']);
+        $checker->state(true, 1001 + UpdateChecker::TTL_SECONDS);
+        self::assertSame(2, $this->h->source->calls, 'error backoff must survive repeated forced checks');
+        self::assertFalse($checker->isStale(1000 + UpdateChecker::TTL_SECONDS + UpdateChecker::ERROR_TTL_SECONDS - 1));
+        self::assertTrue($checker->isStale(1000 + UpdateChecker::TTL_SECONDS + UpdateChecker::ERROR_TTL_SECONDS));
     }
 
     public function testUnexpectedErrorsAreReportedWithoutLeakingTheirMessage(): void

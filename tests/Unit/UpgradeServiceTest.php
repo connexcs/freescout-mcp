@@ -44,6 +44,22 @@ final class UpgradeServiceTest extends TestCase
         self::assertFalse($this->h->status()->isBusy());
     }
 
+    public function testDuplicateDeliveryCannotOverwriteAnActiveOrCompletedRequest(): void
+    {
+        $this->h->publish('1.2.0');
+        $status = $this->h->status();
+        $status->tryQueue('Ann'); $id = $status->queuedId();
+        $this->h->runner->onRun = function () use ($id): void {
+            $this->h->service()->run($id);
+            self::assertSame('running', $this->h->status()->read()['state']);
+        };
+        $this->h->service()->run($id);
+        self::assertSame('succeeded', $status->read()['state']);
+        $this->h->service()->run($id);
+        self::assertSame('succeeded', $status->read()['state']);
+        self::assertSame(2, count($this->h->runner->commands));
+    }
+
     public function testAnUpToDateModuleIsNotTouched(): void
     {
         $this->h->publish('1.1.0');

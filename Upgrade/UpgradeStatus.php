@@ -16,6 +16,8 @@ final class UpgradeStatus
     private const MAX_TEXT = 800;
 
     private $path;
+    private $jobId;
+    private $queuedId;
 
     public function __construct(string $path)
     {
@@ -31,6 +33,7 @@ final class UpgradeStatus
 
         return [
             'state' => $state,
+            'job_id' => (string) ($data['job_id'] ?? ''),
             'since' => (int) ($data['since'] ?? 0),
             'by' => (string) ($data['by'] ?? ''),
             'message' => (string) ($data['message'] ?? ''),
@@ -40,12 +43,13 @@ final class UpgradeStatus
         ];
     }
 
-    /** Pending work stays busy until explicitly completed or cancelled by an operator. */
+    /** Requests expire after the worker timeout; identities fence off their late deliveries. */
     public function isBusy(?int $now = null): bool
     {
         $status = $this->read();
 
-        return in_array($status['state'], ['queued', 'running'], true);
+        return in_array($status['state'], ['queued', 'running'], true)
+            && (($now ?? time()) - $status['since']) < self::STALE_AFTER_SECONDS;
     }
 
     /** Atomically checks that nothing is in flight and records the request. */
@@ -60,13 +64,37 @@ final class UpgradeStatus
             if ($this->isBusy($now)) {
                 return false;
             }
-            $this->write(['state' => 'queued', 'since' => $now ?? time(), 'by' => $requestedBy, 'log' => []]);
+            $this->queuedId = bin2hex(random_bytes(16));
+            $this->write(['state' => 'queued', 'since' => $now ?? time(), 'by' => $requestedBy, 'job_id' => $this->queuedId, 'log' => []]);
 
             return true;
         } finally {
             flock($guard, LOCK_UN);
             fclose($guard);
         }
+    }
+
+    public function queuedId(): string { return (string) $this->queuedId; }
+
+    public function forJob(string $id): self
+    {
+        $copy = clone $this;
+        $copy->jobId = $id;
+        return $copy;
+    }
+
+    /** Exactly one delivery can claim a queued request; late deliveries cannot revive it. */
+    public function claim(string $id, ?int $now = null): bool
+    {
+        $guard = $this->guard();
+        if ($guard === null) { throw new UpgradeException('Cannot lock the upgrade status.'); }
+        try {
+            $current = $this->read();
+            if ('' === $id || $current['job_id'] !== $id || 'queued' !== $current['state'] || !$this->isBusy($now)) { return false; }
+            $current['state'] = 'running'; $current['since'] = $now ?? time();
+            $this->write($current);
+            return true;
+        } finally { flock($guard, LOCK_UN); fclose($guard); }
     }
 
     public function running(?int $now = null): void
@@ -102,6 +130,23 @@ final class UpgradeStatus
 
     /** @param array<string, mixed> $data */
     private function write(array $data): void
+    {
+        if ($this->jobId !== null) {
+            $guard = $this->guard();
+            if ($guard === null) { throw new UpgradeException('Cannot lock the upgrade status.'); }
+            try {
+                $current = $this->read();
+                if ($current['job_id'] !== $this->jobId || !in_array($current['state'], ['queued', 'running'], true)) { return; }
+                $data['job_id'] = $this->jobId;
+                $this->persist($data);
+            } finally { flock($guard, LOCK_UN); fclose($guard); }
+            return;
+        }
+        $data['job_id'] = $data['job_id'] ?? $this->read()['job_id'];
+        $this->persist($data);
+    }
+
+    private function persist(array $data): void
     {
         $data['by'] = $this->clip((string) ($data['by'] ?? ''), 100);
         $data['message'] = $this->clip((string) ($data['message'] ?? ''), self::MAX_TEXT);

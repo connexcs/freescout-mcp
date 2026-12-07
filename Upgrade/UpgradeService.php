@@ -19,9 +19,12 @@ final class UpgradeService
         $this->checker = $checker;
     }
 
-    public function run(): void
+    public function run(?string $jobId = null): void
     {
-        $this->status->running();
+        if ($jobId !== null) {
+            if (!$this->status->claim($jobId)) { return; }
+            $this->status = $this->status->forJob($jobId);
+        } else { $this->status->running(); }
 
         try {
             $state = $this->upgrader->check();

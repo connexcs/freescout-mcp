@@ -52,9 +52,9 @@ final class UpdateController extends Controller
         }
 
         try {
-            UpgradeModuleJob::dispatch();
+            UpgradeModuleJob::dispatch($status->queuedId());
         } catch (\Throwable $e) {
-            $status->failed('Could not queue the update job ('.get_class($e).').');
+            $status->forJob($status->queuedId())->failed('Could not queue the update job ('.get_class($e).').');
 
             return $this->error(__('Could not queue the update job. Check the queue configuration.'));
         }

@@ -100,9 +100,10 @@ Migrations preserve existing personal tokens, OAuth connections, idempotency row
 
 Deactivate the module before removing its directory. Removing the code does not automatically delete MCP database tables. Retaining them permits later reinstallation without losing token metadata or audits; remove them only under an explicit data-retention decision and after a backup.
 
-Queued/running updates remain busy regardless of age. If a worker dies, an operator
-must confirm the job has been cancelled and no upgrade process holds the lock before
-resetting `storage/app/mcpserver/upgrade-status.json`. Do not reset a delayed live job.
+Queued/running requests expire after 30 minutes, longer than the job timeout. A
+new request gets a new identity: late or duplicate deliveries of an old request
+cannot claim it or overwrite its progress. If an interruption leaves a swap journal,
+run the recovery command before retrying; do not delete state files manually.
 ### Atomic upgrade requirements and interruption recovery
 
 Automated upgrades require Linux `renameat2(RENAME_EXCHANGE)`, Python 3 with ctypes,

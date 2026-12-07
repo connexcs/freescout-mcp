@@ -28,7 +28,7 @@ final class UpgradeStatusTest extends TestCase
         self::assertFalse($this->status->isBusy());
     }
 
-    public function testQueueingRemainsExclusiveUntilExplicitCompletion(): void
+    public function testQueueingExpiresAndReplacementsFenceOldOwners(): void
     {
         self::assertTrue($this->status->tryQueue('Ann', 1000));
         self::assertTrue($this->status->isBusy(1001));
@@ -42,8 +42,26 @@ final class UpgradeStatusTest extends TestCase
 
         // Staleness counts from the last write (running() at 1003), not from the first request.
         self::assertTrue($this->status->isBusy(1003 + UpgradeStatus::STALE_AFTER_SECONDS - 1));
-        self::assertTrue($this->status->isBusy(1003 + UpgradeStatus::STALE_AFTER_SECONDS), 'age alone cannot cancel a live job');
-        self::assertFalse($this->status->tryQueue('Bob', 1003 + UpgradeStatus::STALE_AFTER_SECONDS));
+        self::assertFalse($this->status->isBusy(1003 + UpgradeStatus::STALE_AFTER_SECONDS));
+        self::assertTrue($this->status->tryQueue('Bob', 1003 + UpgradeStatus::STALE_AFTER_SECONDS));
+    }
+
+    public function testDuplicateDeliveriesAndReplacedOwnersCannotChangeStatus(): void
+    {
+        $this->status->tryQueue('Ann', 1000);
+        $old = $this->status->queuedId();
+        self::assertTrue($this->status->claim($old, 1001));
+        self::assertFalse($this->status->claim($old, 1002), 'duplicate delivery');
+        $owner = $this->status->forJob($old);
+        self::assertTrue($this->status->tryQueue('Bob', 1001 + UpgradeStatus::STALE_AFTER_SECONDS));
+        $replacement = $this->status->queuedId();
+        self::assertNotSame($old, $replacement);
+        self::assertFalse($this->status->claim($old, 1002 + UpgradeStatus::STALE_AFTER_SECONDS));
+        $owner->log('late log'); $owner->failed('late failure'); $owner->succeeded('1', '2');
+        self::assertSame('Bob', $this->status->read()['by']);
+        self::assertSame('queued', $this->status->read()['state']);
+        self::assertSame([], $this->status->read()['log']);
+        self::assertTrue($this->status->claim($replacement, 1003 + UpgradeStatus::STALE_AFTER_SECONDS));
     }
 
     public function testPersistenceFailureRejectsQueueing(): void

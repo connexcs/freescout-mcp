@@ -32,7 +32,7 @@ final class UpdateChecker
         $now = $now ?? time();
         $cache = $this->readCache();
 
-        if ($refresh) {
+        if ($refresh && $this->isStale($now)) {
             $cache = $this->refresh($now);
         }
 

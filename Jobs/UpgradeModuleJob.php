@@ -22,19 +22,23 @@ final class UpgradeModuleJob implements ShouldQueue
     /** Below the worker's own --timeout of 1800 seconds. */
     public $timeout = 1500;
 
-    public function __construct()
+    private $requestId;
+
+    public function __construct(string $requestId)
     {
+        $this->requestId = $requestId;
         $this->onQueue('default');
     }
 
     public function handle()
     {
-        UpgraderFactory::service()->run();
+        UpgraderFactory::service()->run($this->requestId);
     }
 
     /** Called when the worker kills or aborts the job before it could record an outcome. */
     public function failed($exception = null)
     {
-        UpgraderFactory::status()->failed('The update job stopped unexpectedly'.($exception ? ' ('.get_class($exception).')' : '').'. Check the module directory and storage/logs.');
+        // A duplicate delivery's failed callback must not overwrite the active owner.
+        // Aborted owners expire after the status lease; an operator may then requeue.
     }
 }

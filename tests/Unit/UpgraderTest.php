@@ -224,7 +224,7 @@ final class UpgraderTest extends TestCase
             $this->upgrader()->upgrade($this->release, $this->log());
             self::fail('expected a failure');
         } catch (UpgradeException $e) {
-            self::assertStringContainsString('Unexpected error (TypeError)', $e->getMessage());
+            self::assertStringContainsString('Upgrade failed (TypeError)', $e->getMessage());
             self::assertStringContainsString('Rolled back to 1.1.0', $e->getMessage());
         }
 
