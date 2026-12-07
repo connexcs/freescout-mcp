@@ -62,7 +62,9 @@ final class UpgradeHarness
             $this->root.'/storage/app/mcpserver/backups',
             $this->root.'/storage/framework/mcpserver-upgrade.lock',
             $this->root.'/artisan',
-            '/usr/bin/php'
+            '/usr/bin/php',
+            3,
+            true
         );
     }
 

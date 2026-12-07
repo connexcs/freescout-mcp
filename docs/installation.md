@@ -86,7 +86,7 @@ php artisan mcpserver:upgrade --check   # report installed and latest version on
 php artisan mcpserver:upgrade           # show release notes, ask, then upgrade
 ```
 
-The command takes the latest non-draft, non-prerelease GitHub Release of `connexcs/freescout-mcp`, downloads `McpServer-<version>.zip` over HTTPS from GitHub only, verifies its published SHA-256 file, rejects archives with unsafe paths, links, a different module alias or a version that does not match the release, then swaps the directory, runs `php artisan migrate --force` and `php artisan freescout:clear-cache` in fresh processes, and journals recovery. Failures before a successful migration restore old code; after migration succeeds, recovery keeps new code and completes cache clearing and archival. The previous module is kept in `storage/app/mcpserver/backups` (the newest three). The database is not backed up or rolled back by the command: take a database backup first, as in the manual steps above.
+The command takes the latest non-draft, non-prerelease GitHub Release of `connexcs/freescout-mcp`, downloads `McpServer-<version>.zip` over HTTPS from GitHub only, verifies its published SHA-256 file, rejects archives with unsafe paths, links, a different module alias or a version that does not match the release, then swaps the directory, runs `php artisan migrate --force` and `php artisan freescout:clear-cache` in fresh processes, and journals recovery. Failures before migration begins restore old code; a failed or interrupted migration requires database-compatibility verification before directory recovery; after migration succeeds, recovery keeps new code and completes cache clearing and archival. The previous module is kept in `storage/app/mcpserver/backups` (the newest three). The database is not backed up or rolled back by the command: take a database backup first, as in the manual steps above.
 
 #### Update from the settings page
 
@@ -116,7 +116,7 @@ The directory exchange leaves both names present, including after process death.
 An intent journal is written before exchange. While that journal exists, `/mcp`
 returns 503 even after the worker exits. Run `php artisan mcpserver:upgrade --recover`
 to restore the previous directory under the upgrade lock and clear application
-caches, without contacting GitHub. A subsequent upgrade also recovers first.
+caches, without contacting GitHub. A direct subsequent upgrade recovers prepared exchanges first; uncertain artisan phases require explicit operator recovery.
 Do not delete the journal or staging tree manually: they identify the old version.
 Database migrations are additive and are never reversed by directory recovery.
 The journal protects against process interruption; filesystem durability after
@@ -137,3 +137,25 @@ crash therefore cannot release the lock while its helper or artisan child is sti
 running. Artisan runs in a private session; timeouts signal its entire process group.
 If termination cannot be confirmed, the parent closes its descriptor without
 unlocking the child's copy, retains the journal, and requires operator recovery.
+
+Before the critical update phase, the updater takes an exclusive traffic lock and
+waits for existing HTTP requests to drain. Provider registration takes a shared
+lease before loading module dependencies and holds it through request shutdown.
+This covers MCP, OAuth and administrator routes, and removes the phase-check race.
+FreeScout HTTP requests return 503 while this critical phase or recovery is active;
+downloads and validation occur before the traffic lock. Queued update polling must
+retry transient 503 responses. CLI migration children skip the HTTP reader lease.
+A migration error may leave a partially changed schema, so it never triggers an
+automatic directory rollback. Verify or restore the database before confirming
+recovery; take the database backup required by the upgrade instructions.
+
+### Enable the traffic gate before the first automated upgrade
+
+The shared request lease cannot protect an HTTP worker that booted older provider
+code. During the initial manual installation of the updater, externally drain all
+existing HTTP requests and restart PHP-FPM (or the actual HTTP application workers).
+Only then set `MCP_SERVER_UPGRADE_TRAFFIC_GATE_READY=true` and clear configuration
+caches. Automated upgrades and recovery refuse to modify code until this setup is
+acknowledged. CLI operators may instead pass `--workers-drained` after performing
+the same external drain/restart. The setting attests to deployment setup; it does
+not itself restart workers. Repeat the drain if deploying code that bypasses the gate.

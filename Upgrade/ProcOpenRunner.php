@@ -5,7 +5,8 @@ namespace Modules\McpServer\Upgrade;
 final class ProcOpenRunner implements ProcessRunner
 {
     private $lockHandle;
-    public function setLockHandle($handle): void { $this->lockHandle = $handle; }
+    private $trafficHandle;
+    public function setLockHandle($handle, $trafficHandle = null): void { $this->lockHandle = $handle; $this->trafficHandle = $trafficHandle; }
 
     private const MAX_OUTPUT_BYTES = 65536;
 
@@ -22,6 +23,7 @@ final class ProcOpenRunner implements ProcessRunner
 
         $descriptors = [1 => ['pipe', 'w'], 2 => ['redirect', 1]];
         if (is_resource($this->lockHandle)) { $descriptors[3] = $this->lockHandle; }
+        if (is_resource($this->trafficHandle)) { $descriptors[4] = $this->trafficHandle; }
         // A private session permits termination of the complete artisan process group.
         $launch = array_merge(['python3', '-I', '-c', 'import os,sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])'], $command);
         $process = @proc_open($launch, $descriptors, $pipes, $workingDirectory);

@@ -10,7 +10,7 @@ final class UpgraderFactory
         return storage_path('app/mcpserver');
     }
 
-    public static function upgrader(): Upgrader
+    public static function upgrader(?bool $trafficGateReady = null): Upgrader
     {
         $http = new CurlHttpClient();
 
@@ -24,7 +24,9 @@ final class UpgraderFactory
             self::storageDir().'/backups',
             UpgradeLock::defaultPath(),
             base_path('artisan'),
-            PHP_SAPI === 'cli' ? PHP_BINARY : 'php'
+            PHP_SAPI === 'cli' ? PHP_BINARY : 'php',
+            3,
+            $trafficGateReady ?? (bool) config('mcpserver.upgrade_traffic_gate_ready', false)
         );
     }
 
@@ -45,6 +47,6 @@ final class UpgraderFactory
 
     public static function panel(): UpdatePanel
     {
-        return new UpdatePanel(self::checker(), self::status(), (string) config('queue.default', 'sync'));
+        return new UpdatePanel(self::checker(), self::status(), (string) config('queue.default', 'sync'), (bool) config('mcpserver.upgrade_traffic_gate_ready', false));
     }
 }

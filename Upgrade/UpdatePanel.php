@@ -8,9 +8,11 @@ final class UpdatePanel
     private $checker;
     private $status;
     private $queueDriver;
+    private $trafficGateReady;
 
-    public function __construct(UpdateChecker $checker, UpgradeStatus $status, string $queueDriver)
+    public function __construct(UpdateChecker $checker, UpgradeStatus $status, string $queueDriver, bool $trafficGateReady = true)
     {
+        $this->trafficGateReady = $trafficGateReady;
         $this->checker = $checker;
         $this->status = $status;
         $this->queueDriver = strtolower(trim($queueDriver));
@@ -21,6 +23,9 @@ final class UpdatePanel
     {
         if (in_array($this->queueDriver, ['', 'sync', 'null'], true)) {
             return 'Updates run as a background job and need a real queue; the queue driver is "'.($this->queueDriver ?: 'unset').'".';
+        }
+        if (!$this->trafficGateReady) {
+            return 'Drain and restart pre-gate HTTP workers, then configure MCP_SERVER_UPGRADE_TRAFFIC_GATE_READY before automated updates.';
         }
         if ($this->status->isBusy($now)) {
             return 'An update is already queued or running.';

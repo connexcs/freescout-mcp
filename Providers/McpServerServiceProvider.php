@@ -30,6 +30,15 @@ class McpServerServiceProvider extends ServiceProvider
 {
     public function register()
     {
+        // Take the reader lease before loading module dependencies or registering routes.
+        // The updater drains every HTTP request before exchanging code or running migrations.
+        require_once dirname(__DIR__).'/Upgrade/UpgradeLock.php';
+        if (!$this->app->runningInConsole() && !\Modules\McpServer\Upgrade\UpgradeLock::acquireRequest(
+            \Modules\McpServer\Upgrade\UpgradeLock::defaultPath()
+        )) {
+            throw new \Symfony\Component\HttpKernel\Exception\HttpException(503, 'Module update or recovery in progress.', null, ['Retry-After' => '5']);
+        }
+
         $autoload = dirname(__DIR__).'/vendor/autoload.php';
 
         if (!is_file($autoload)) {

@@ -5,7 +5,7 @@ namespace Modules\McpServer\Upgrade;
 /** Linux renameat2(RENAME_EXCHANGE): neither directory name is ever absent. */
 final class DirectoryExchange
 {
-    public static function swap(string $left, string $right, $lockHandle = null): void
+    public static function swap(string $left, string $right, $lockHandle = null, $trafficHandle = null): void
     {
         if (is_link($left) || is_link($right) || !is_dir($left) || !is_dir($right)) {
             throw new UpgradeException('Atomic exchange requires two concrete directories.');
@@ -26,6 +26,7 @@ if exchange(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 2):
 PY;
         $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
         if (is_resource($lockHandle)) { $descriptors[3] = $lockHandle; }
+        if (is_resource($trafficHandle)) { $descriptors[4] = $trafficHandle; }
         $process = @proc_open(['python3', '-I', '-c', $script, $left, $right], $descriptors, $pipes);
         if (!is_resource($process)) { throw new UpgradeException('Cannot start the atomic directory exchange helper.'); }
         fclose($pipes[0]);

@@ -23,6 +23,8 @@ final class Upgrader
     private $php;
     private $keepBackups;
     private $activeLock;
+    private $trafficLock;
+    private $trafficGateReady;
 
     public function __construct(
         ReleaseSource $releases,
@@ -35,7 +37,8 @@ final class Upgrader
         string $lockPath,
         string $artisan,
         string $php,
-        int $keepBackups = 3
+        int $keepBackups = 3,
+        bool $trafficGateReady = false
     ) {
         $this->releases = $releases;
         $this->http = $http;
@@ -48,6 +51,7 @@ final class Upgrader
         $this->artisan = $artisan;
         $this->php = $php;
         $this->keepBackups = max(1, $keepBackups);
+        $this->trafficGateReady = $trafficGateReady;
     }
 
     public function installedVersion(): string
@@ -94,6 +98,10 @@ final class Upgrader
         $jobDir = $this->workDir.'/'.date('YmdHis').'-'.bin2hex(random_bytes(4));
 
         try {
+            if (is_file($this->lockPath.'.journal')) {
+                $lock->acquireTrafficWrite(); $this->trafficLock = $lock->trafficHandle();
+                if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle($this->activeLock, $this->trafficLock); }
+            }
             $this->recoverInterruptedSwap();
             $installed = $this->installedVersion();
             if (version_compare($release->version, $installed, '<=')) {
@@ -122,11 +130,13 @@ final class Upgrader
             // Probe the real host/filesystem before recording intent or touching live files.
             mkdir($jobDir.'/probe-a'); mkdir($jobDir.'/probe-b');
             DirectoryExchange::swap($jobDir.'/probe-a', $jobDir.'/probe-b', $this->activeLock);
+            $lock->acquireTrafficWrite(); $this->trafficLock = $lock->trafficHandle();
+            if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle($this->activeLock, $this->trafficLock); }
             $state = ['module' => $this->moduleDir, 'staged' => $staged, 'backup' => $backup, 'from' => $installed, 'to' => $release->version, 'phase' => 'prepared'];
             $this->writeJournal($state);
             $lock->setPhase('swap');
             try {
-                DirectoryExchange::swap($this->moduleDir, $staged, $this->activeLock);
+                DirectoryExchange::swap($this->moduleDir, $staged, $this->activeLock, $this->trafficLock);
                 $log('Swapped Modules/McpServer to '.$release->version.'.');
                 $state['phase'] = 'migration_pending'; $this->writeJournal($state);
                 $this->artisan(['migrate', '--force'], 300);
@@ -145,8 +155,10 @@ final class Upgrader
                 if ('migrated' === $state['phase']) {
                     throw new UpgradeException('Migrations completed; new code retained. Run --recover to finish cache clearing and archival. '.$e->getMessage(), 0, $e);
                 }
+                if ('migration_pending' === $state['phase']) {
+                    throw new UpgradeException('Migration may have partially changed the database. Journal retained; verify stopped children and database compatibility before --recover --confirm-children-stopped. '.$e->getMessage(), 0, $e);
+                }
                 $this->recoverInterruptedSwap(true);
-                try { $this->artisan(['freescout:clear-cache'], 120); } catch (\Throwable $ignored) {}
                 throw new UpgradeException('Upgrade failed ('.get_class($e).'): '.$e->getMessage().' Rolled back to '.$installed.'. The database was not rolled back.', 0, $e);
             }
             $this->finalizeJournal($state);
@@ -156,7 +168,7 @@ final class Upgrader
             return ['from' => $installed, 'to' => $release->version, 'backup' => $backup];
         } finally {
             $lock->release(!$retainChildLock);
-            $this->activeLock = null;
+            $this->activeLock = null; $this->trafficLock = null;
             if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle(null); }
             if (!$preserveWork && !is_file($this->lockPath.'.journal')) { $this->removeTree($jobDir, $this->workDir); }
         }
@@ -171,16 +183,20 @@ final class Upgrader
         $this->activeLock = $lock->handle();
         if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle($this->activeLock); }
         try {
+            $lock->acquireTrafficWrite(); $this->trafficLock = $lock->trafficHandle();
+            if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle($this->activeLock, $this->trafficLock); }
             $this->recoverInterruptedSwap($confirmedChildrenStopped);
-            $this->artisan(['freescout:clear-cache'], 120);
         } finally {
-            $lock->release(); $this->activeLock = null;
+            $lock->release(); $this->activeLock = null; $this->trafficLock = null;
             if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle(null); }
         }
     }
 
     private function preflight(): void
     {
+        if (!$this->trafficGateReady) {
+            throw new UpgradeException('Drain and restart all pre-gate HTTP workers before automated upgrades. Set MCP_SERVER_UPGRADE_TRAFFIC_GATE_READY after completing that setup, or pass --workers-drained.');
+        }
         if (basename($this->moduleDir) !== 'McpServer' || is_link($this->moduleDir) || !is_dir($this->moduleDir)) {
             throw new UpgradeException('This command must run from an installed Modules/McpServer directory.');
         }
@@ -239,6 +255,7 @@ final class Upgrader
         $work = realpath($this->workDir);
         $real = is_string($staged) ? realpath($staged) : false;
         if (is_array($state) && ($state['phase'] ?? '') === 'migrated' && !$real) {
+            $this->artisan(['freescout:clear-cache'], 120);
             $this->finalizeJournal($state);
             return;
         }
@@ -262,10 +279,11 @@ final class Upgrader
         $liveVersion = $this->installedVersion();
         $manifest = json_decode((string) file_get_contents($staged.'/module.json'), true);
         if ($liveVersion === $state['to'] && ($manifest['version'] ?? '') === $state['from']) {
-            DirectoryExchange::swap($this->moduleDir, $staged, $this->activeLock);
+            DirectoryExchange::swap($this->moduleDir, $staged, $this->activeLock, $this->trafficLock);
         } elseif ($liveVersion !== $state['from'] || ($manifest['version'] ?? '') !== $state['to']) {
             throw new UpgradeException('Recovery versions do not match; operator recovery is required.');
         }
+        $this->artisan(['freescout:clear-cache'], 120);
         $this->clearJournal();
     }
 

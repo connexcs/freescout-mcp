@@ -7,8 +7,9 @@
 - `php artisan mcpserver:upgrade` checks the latest published GitHub Release and upgrades the module in place
   (`--check` only reports; `--yes` skips the confirmation). It verifies the release checksum, refuses unsafe or
   mismatched archives, keeps the previous module under `storage/app/mcpserver/backups`, runs `migrate` and
-  `freescout:clear-cache`, and restores the previous directory if either fails. The MCP endpoint answers 503 only
-  while the directory is being swapped. Available from the release that contains it; earlier versions are upgraded
+  `freescout:clear-cache`, and journals recovery. Failed migrations retain the new tree until database compatibility
+  is verified; after completed migrations recovery finishes forward. FreeScout HTTP traffic answers 503 during
+  the critical update phase and while any recovery journal remains. Available from the release that contains it; earlier versions are upgraded
   by hand once.
 - Settings → MCP Server shows the installed and latest release (checked on demand, remembered for six hours) with an
   **Update Now** button for administrators, in the same style as FreeScout's own module update row. The button asks for

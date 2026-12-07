@@ -51,7 +51,7 @@ final class UpgraderTest extends TestCase
         return new Release('v'.$version, $version, $base.$name, $base.$name.'.sha256', 'https://example.test/r', 'notes');
     }
 
-    private function upgrader(?Release $latest = null, int $keep = 3): Upgrader
+    private function upgrader(?Release $latest = null, int $keep = 3, bool $trafficGateReady = true): Upgrader
     {
         $latest = $latest ?? $this->release;
         $source = new class($latest) implements ReleaseSource {
@@ -79,7 +79,8 @@ final class UpgraderTest extends TestCase
             $this->root.'/storage/framework/mcpserver-upgrade.lock',
             $this->root.'/artisan',
             '/usr/bin/php',
-            $keep
+            $keep,
+            $trafficGateReady
         );
     }
 
@@ -141,6 +142,13 @@ final class UpgraderTest extends TestCase
         self::assertFileExists($root.'/target/keep');
     }
 
+    public function testUpgradeRequiresInitialWorkerDrainAcknowledgment(): void
+    {
+        $this->expectException(UpgradeException::class);
+        $this->expectExceptionMessage('Drain and restart');
+        $this->upgrader(null, 3, false)->upgrade($this->release, $this->log());
+    }
+
     public function testCheckReportsAnAvailableUpdate(): void
     {
         $state = $this->upgrader()->check();
@@ -188,7 +196,7 @@ final class UpgraderTest extends TestCase
         self::assertSame(['.', '..', 'McpServer'], scandir($this->root.'/Modules'), 'no stray directory in Modules/');
     }
 
-    public function testMigrationFailureRollsTheDirectoryBack(): void
+    public function testMigrationFailureRequiresVerifiedRecoveryBeforeRollback(): void
     {
         $this->runner->failOn = 'migrate';
 
@@ -197,15 +205,21 @@ final class UpgraderTest extends TestCase
             self::fail('expected a failure');
         } catch (UpgradeException $e) {
             self::assertStringContainsString('artisan migrate failed', $e->getMessage());
-            self::assertStringContainsString('Rolled back to 1.1.0', $e->getMessage());
+            self::assertStringContainsString('Journal retained', $e->getMessage());
         }
 
+        self::assertSame('1.2.0', $this->installedVersionOnDisk());
+        self::assertCount(1, $this->runner->commands);
+        try {
+            $this->upgrader()->recover();
+            self::fail('Uncertain migrations require verification.');
+        } catch (UpgradeException $exception) { self::assertStringContainsString('operator verification', $exception->getMessage()); }
+        $this->upgrader()->recover(true);
         self::assertSame('1.1.0', $this->installedVersionOnDisk());
         self::assertFileExists($this->module.'/old-marker.txt');
         self::assertFileDoesNotExist($this->module.'/new-marker.txt');
         self::assertSame(['.', '..', 'McpServer'], scandir($this->root.'/Modules'));
         self::assertFalse(UpgradeLock::isSwapping($this->root.'/storage/framework/mcpserver-upgrade.lock'));
-        self::assertSame([], glob($this->root.'/storage/app/mcpserver/upgrade/*'));
         self::assertSame([], glob($this->root.'/storage/app/mcpserver/backups/*'), 'the restored backup is no longer a backup');
 
         $last = end($this->runner->commands);
@@ -297,6 +311,24 @@ final class UpgraderTest extends TestCase
         self::assertSame('1.2.0', $this->installedVersionOnDisk());
         self::assertFileExists($state['backup'].'/old-marker.txt');
         self::assertFileDoesNotExist($journal);
+    }
+
+    public function testPreparedRecoveryRetainsTheJournalWhenCacheClearFails(): void
+    {
+        $this->runner->failOn = 'freescout:clear-cache';
+        try {
+            $this->upgrader()->upgrade($this->release, function (string $line): void {
+                if (str_starts_with($line, 'Swapped Modules/')) { throw new \RuntimeException('before migration'); }
+            });
+            self::fail('Expected failed recovery cache clearing.');
+        } catch (UpgradeException $exception) { self::assertStringContainsString('clear-cache failed', $exception->getMessage()); }
+        $lock = $this->root.'/storage/framework/mcpserver-upgrade.lock';
+        self::assertSame('1.1.0', $this->installedVersionOnDisk());
+        self::assertFileExists($lock.'.journal');
+        self::assertTrue(UpgradeLock::isSwapping($lock));
+        $this->upgrader()->recover();
+        self::assertFileDoesNotExist($lock.'.journal');
+        self::assertFalse(UpgradeLock::isSwapping($lock));
     }
 
     public function testBadChecksumChangesNothing(): void
