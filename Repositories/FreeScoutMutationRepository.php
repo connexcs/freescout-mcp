@@ -305,56 +305,152 @@ final class FreeScoutMutationRepository implements MutationRepository
             && \Schema::hasColumn('conversation_tag', 'conversation_id') && \Schema::hasColumn('conversation_tag', 'tag_id');
     }
 
-    public function setTicketTags(int $ticketId, array $tags): array
+    public function setTicketTags(int $ticketId, array $tags, string $action = 'replace', bool $createMissing = false): array
     {
-        $conversation = $this->authorizedConversation($ticketId);
-        if (!$this->tagsAvailable()) {
-            throw new ToolCallException('Tags module is unavailable.');
-        }
-
-        $normalized = [];
-        foreach ($tags as $tag) {
-            $name = trim($tag);
-            if ('' !== $name) {
-                $normalized[mb_strtolower($name)] = $name;
+        if ('mysql' === \DB::connection()->getDriverName()) {
+            $freshExecutorTransaction = $this->context->consumeFreshMysqlTagTransaction();
+            if (\DB::transactionLevel() > 0 && !$freshExecutorTransaction) {
+                throw new ToolCallException(\Modules\McpServer\Support\TagEdit::OWN_TRANSACTION_REQUIRED);
             }
         }
-        $normalized = array_values($normalized);
-
-        $tagIds = [];
-        foreach ($normalized as $name) {
-            $existing = \DB::table('tags')->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])->first();
-            if (!$existing || !$this->tagVisibleToUser((int) $existing->id)) {
-                throw new ToolCallException('Unknown tag: '.$name.'.');
+        return \DB::transaction(function () use ($ticketId, $tags, $action, $createMissing) {
+            if ('pgsql' === \DB::connection()->getDriverName() && 'read committed' !== \DB::selectOne('SHOW transaction_isolation')->transaction_isolation) {
+                throw new ToolCallException(\Modules\McpServer\Support\TagEdit::READ_COMMITTED_REQUIRED);
             }
-            $tagIds[] = (int) $existing->id;
-        }
-
-        $current = \DB::table('conversation_tag')->where('conversation_id', $conversation->id)->pluck('tag_id')->map(function ($id) { return (int) $id; })->all();
-        $add = array_values(array_diff($tagIds, $current));
-        $remove = array_values(array_diff($current, $tagIds));
-
-        foreach ($remove as $tagId) {
-            \DB::table('conversation_tag')->where('conversation_id', $conversation->id)->where('tag_id', $tagId)->delete();
-            if (\Schema::hasColumn('tags', 'counter')) {
-                \DB::table('tags')->where('id', $tagId)->where('counter', '>', 0)->decrement('counter');
+            $normalized = \Modules\McpServer\Support\TagEdit::names($tags, $action);
+            if ($createMissing && (!$this->user()->isAdmin() || !config('mcpserver.tag_creation_enabled', false))) {
+                throw new ToolCallException(\Modules\McpServer\Support\TagEdit::CREATION_DENIED);
             }
-        }
-        foreach ($add as $tagId) {
-            \DB::table('conversation_tag')->insert(['conversation_id' => $conversation->id, 'tag_id' => $tagId]);
-            if (\Schema::hasColumn('tags', 'counter')) {
-                \DB::table('tags')->where('id', $tagId)->increment('counter');
+            if ($createMissing) {
+                // A pre-existing singleton row serializes cross-ticket MCP tag creation, even
+                // on PostgreSQL where locking an absent tag cannot prevent another insert.
+                if (!\Schema::hasTable('mcpserver_tag_locks') || !\DB::table('mcpserver_tag_locks')->where('id', 1)->lockForUpdate()->first()) {
+                    throw new ToolCallException(\Modules\McpServer\Support\TagEdit::MIGRATION_REQUIRED);
+                }
             }
+            // Every MCP tag edit locks the conversation before reading its current assignments.
+            $conversation = $this->authorizedConversation($ticketId);
+            if (!$this->tagsAvailable()) { throw new ToolCallException('Tags module is unavailable.'); }
+            $assignedTags = $this->assignedTagsByNormalizedName((int) $conversation->id, $normalized);
+            $unassignedNames = array_values(array_filter($normalized, function ($name) use ($assignedTags) {
+                return !isset($assignedTags[\Modules\McpServer\Support\TagEdit::key($name)]);
+            }));
+            $existingTags = 'remove' === $action || !$unassignedNames ? [] : $this->tagsByNormalizedName($unassignedNames);
+            $tagIds = [];
+            foreach ($normalized as $name) {
+                $key = \Modules\McpServer\Support\TagEdit::key($name);
+                $assigned = $assignedTags[$key] ?? [];
+                if ('remove' === $action) {
+                    // Legacy case-sensitive catalogues can contain several equivalent rows.
+                    foreach ($assigned as $tag) { $tagIds[] = (int) $tag->id; }
+                    continue;
+                }
+                // Preserve an existing assignment before choosing a global equivalent.
+                $existing = $assigned[0] ?? $existingTags[$key] ?? null;
+                if (!$existing) {
+                    if (!$createMissing) { throw new ToolCallException('Unknown tag: '.$name.'.'); }
+                    $attributes = ['name' => $name];
+                    if (\Schema::hasColumn('tags', 'counter')) { $attributes['counter'] = 0; }
+                    foreach (['created_at', 'updated_at'] as $column) {
+                        if (\Schema::hasColumn('tags', $column)) { $attributes[$column] = date('Y-m-d H:i:s'); }
+                    }
+                    $tagIds[] = (int) \DB::table('tags')->insertGetId($attributes);
+                } else {
+                    if (!$this->tagVisibleToUser((int) $existing->id)) {
+                        throw new ToolCallException('Unknown tag: '.$name.'.');
+                    }
+                    $tagIds[] = (int) $existing->id;
+                }
+            }
+            $current = \DB::table('conversation_tag')->where('conversation_id', $conversation->id)->pluck('tag_id')->map(function ($id) { return (int) $id; })->all();
+            $tagIds = \Modules\McpServer\Support\TagEdit::ids($current, $tagIds, $action);
+            $add = array_values(array_diff($tagIds, $current));
+            $remove = array_values(array_diff($current, $tagIds));
+
+            foreach ($remove as $tagId) {
+                \DB::table('conversation_tag')->where('conversation_id', $conversation->id)->where('tag_id', $tagId)->delete();
+                if (\Schema::hasColumn('tags', 'counter')) {
+                    \DB::table('tags')->where('id', $tagId)->where('counter', '>', 0)->decrement('counter');
+                }
+            }
+            foreach ($add as $tagId) {
+                \DB::table('conversation_tag')->insert(['conversation_id' => $conversation->id, 'tag_id' => $tagId]);
+                if (\Schema::hasColumn('tags', 'counter')) {
+                    \DB::table('tags')->where('id', $tagId)->increment('counter');
+                }
+            }
+
+            if ($add || $remove) { \Eventy::action('conversation.tags_changed', $conversation, $tagIds, $current, $this->user()); }
+
+            return [
+                'ticket_id' => (int) $conversation->id,
+                'tags' => \DB::table('tags')->whereIn('id', $tagIds)->orderBy('name')->get(['id', 'name'])->map(function ($tag) {
+                    return ['id' => (int) $tag->id, 'name' => (string) $tag->name];
+                })->all(),
+            ];
+        });
+    }
+
+    /** All assigned equivalents, ordered by ID; removal must not leave legacy variants. */
+    private function assignedTagsByNormalizedName(int $ticketId, array $names): array
+    {
+        $wanted = [];
+        foreach ($names as $name) { $wanted[\Modules\McpServer\Support\TagEdit::key($name)] = true; }
+        $found = []; $after = 0;
+        while ($wanted) {
+            $rows = \DB::table('tags')->join('conversation_tag', 'conversation_tag.tag_id', '=', 'tags.id')
+                ->where('conversation_tag.conversation_id', $ticketId)->where('tags.id', '>', $after)
+                ->orderBy('tags.id')->limit(200)->get(['tags.id', 'tags.name']);
+            foreach ($rows as $row) {
+                $key = \Modules\McpServer\Support\TagEdit::key((string) $row->name);
+                if (isset($wanted[$key])) { $found[$key][] = $row; }
+                $after = (int) $row->id;
+            }
+            if (count($rows) < 200) { break; }
         }
+        return $found;
+    }
 
-        \Eventy::action('conversation.tags_changed', $conversation, $tagIds, $current, $this->user());
-
-        return [
-            'ticket_id' => (int) $conversation->id,
-            'tags' => \DB::table('tags')->whereIn('id', $tagIds)->orderBy('name')->get(['id', 'name'])->map(function ($tag) {
-                return ['id' => (int) $tag->id, 'name' => (string) $tag->name];
-            })->all(),
-        ];
+    /** Match using the same Unicode normalization as validation, independent of DB collation. */
+    private function tagsByNormalizedName(array $names): array
+    {
+        $wanted = [];
+        foreach ($names as $name) { $wanted[\Modules\McpServer\Support\TagEdit::key($name)] = true; }
+        $found = []; $visibility = [];
+        $match = function ($rows) use (&$wanted, &$found, &$visibility) {
+            $unchecked = [];
+            foreach ($rows as $row) {
+                $key = \Modules\McpServer\Support\TagEdit::key((string) $row->name);
+                $id = (int) $row->id;
+                if (isset($wanted[$key]) && !array_key_exists($id, $visibility)) { $unchecked[] = $id; }
+            }
+            $visible = $this->visibleTagIds($unchecked);
+            foreach ($unchecked as $id) { $visibility[$id] = isset($visible[$id]); }
+            foreach ($rows as $row) {
+                $key = \Modules\McpServer\Support\TagEdit::key((string) $row->name);
+                if (!isset($wanted[$key])) { continue; }
+                // Hidden rows remain existing names, but cannot mask visible equivalents.
+                $found[$key] = $found[$key] ?? $row;
+                if ($visibility[(int) $row->id]) { $found[$key] = $row; unset($wanted[$key]); }
+            }
+        };
+        // The native name index resolves exact names and case variants on common CI collations.
+        $match(\DB::table('tags')->whereIn('name', $names)->orderBy('id')->limit(count($names))->get(['id', 'name']));
+        $after = 0; $scanned = 0;
+        $maximum = max(200, min(10000, (int) config('mcpserver.tag_lookup_scan_limit', 2000)));
+        while ($wanted && $scanned < $maximum) {
+            $size = min(200, $maximum - $scanned);
+            $rows = \DB::table('tags')->where('id', '>', $after)->orderBy('id')->limit($size)->get(['id', 'name']);
+            $scanned += count($rows);
+            $match($rows);
+            foreach ($rows as $row) { $after = (int) $row->id; }
+            if (count($rows) < $size) { break; }
+        }
+        if ($wanted && $scanned >= $maximum && \DB::table('tags')->where('id', '>', $after)->exists()) {
+            // An incomplete catalogue must never be mistaken for an absent name.
+            throw new ToolCallException(\Modules\McpServer\Support\TagEdit::LOOKUP_LIMIT);
+        }
+        return $found;
     }
 
     private function scheduleCustomerVisibleDelivery($conversation, $thread, bool $created): void
@@ -401,6 +497,24 @@ final class FreeScoutMutationRepository implements MutationRepository
         }
 
         return null;
+    }
+
+    /** Evaluate one catalogue batch in one query, retaining native conversation policy checks. */
+    private function visibleTagIds(array $tagIds): array
+    {
+        if (!$tagIds) { return []; }
+        $query = Conversation::query()
+            ->join('conversation_tag as mcp_tag_visibility', 'mcp_tag_visibility.conversation_id', '=', 'conversations.id')
+            ->whereIn('mcp_tag_visibility.tag_id', $tagIds)
+            ->select('conversations.*', 'mcp_tag_visibility.tag_id as mcp_visibility_tag_id');
+        $this->applyConversationAuthorization($query);
+        $visible = []; $conversationAccess = [];
+        foreach ($query->get() as $conversation) {
+            $id = (int) $conversation->id;
+            if (!array_key_exists($id, $conversationAccess)) { $conversationAccess[$id] = $this->user()->can('view', $conversation); }
+            if ($conversationAccess[$id]) { $visible[(int) $conversation->mcp_visibility_tag_id] = true; }
+        }
+        return $visible;
     }
 
     private function tagVisibleToUser(int $tagId): bool

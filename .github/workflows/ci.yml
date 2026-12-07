@@ -57,3 +57,67 @@ jobs:
             build/McpServer-*.zip
             build/McpServer-*.zip.sha256
           if-no-files-found: error
+
+  tag-concurrency:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: local-test
+          MARIADB_DATABASE: mcpserver_tag_concurrency_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist
+      - run: git clone --depth 1 --branch 1.8.238 https://github.com/freescout-help-desk/freescout.git /tmp/freescout-tag-test
+      - run: php scripts/freescout-tag-concurrency.php /tmp/freescout-tag-test
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_DATABASE: mcpserver_tag_concurrency_test
+          DB_USERNAME: root
+          DB_PASSWORD: local-test
+
+  tag-concurrency-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: local-test
+          POSTGRES_DB: mcpserver_tag_concurrency_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d mcpserver_tag_concurrency_test"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_pgsql
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist
+      - run: git clone --depth 1 --branch 1.8.238 https://github.com/freescout-help-desk/freescout.git /tmp/freescout-tag-test
+      - run: php scripts/freescout-tag-concurrency.php /tmp/freescout-tag-test
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          DB_DATABASE: mcpserver_tag_concurrency_test
+          DB_USERNAME: postgres
+          DB_PASSWORD: local-test
