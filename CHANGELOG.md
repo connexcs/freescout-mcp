@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.0 — 2026-12-07
+
 ### Added
 
 - Unsent draft replies support safe Markdown and explicit TO/CC/BCC overrides.
