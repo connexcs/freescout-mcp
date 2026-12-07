@@ -229,8 +229,8 @@ final class UpgraderTest extends TestCase
         self::assertSame('1.2.0', $this->installedVersionOnDisk());
         self::assertTrue(UpgradeLock::isSwapping($this->root.'/storage/framework/mcpserver-upgrade.lock'));
         $this->runner->onRun = null;
-        $this->upgrader()->recover(true);
-        self::assertSame('1.1.0', $this->installedVersionOnDisk());
+        $this->upgrader()->recover(true, true);
+        self::assertSame('1.2.0', $this->installedVersionOnDisk());
     }
 
     public function testPostSwapLoggerFailureRestoresTheOldDirectory(): void
