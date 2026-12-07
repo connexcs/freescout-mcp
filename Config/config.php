@@ -30,6 +30,7 @@ return [
         'refresh_token_lifetime_seconds' => (int) env('MCP_SERVER_OAUTH_REFRESH_TOKEN_LIFETIME', 2592000),
         'client_metadata_cache_seconds' => (int) env('MCP_SERVER_OAUTH_CIMD_CACHE', 3600),
     ],
+    'tag_lookup_scan_limit' => max(200, min(10000, (int) env('MCP_SERVER_TAG_LOOKUP_SCAN_LIMIT', 2000))),
     'tag_creation_enabled' => filter_var(env('MCP_SERVER_TAG_CREATION_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
     'options' => [
         'personal_tokens_enabled' => ['default' => true],

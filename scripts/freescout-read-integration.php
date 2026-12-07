@@ -321,6 +321,20 @@ if (null === $repository->ticket($ticketA) || null === $repository->ticket($tick
     throw new \RuntimeException('Administrator access matrix failed.');
 }
 
+$setUser($admin); config(['mcpserver.tag_lookup_scan_limit' => 200, 'mcpserver.tag_creation_enabled' => true]);
+for ($i = 0; $i < 201; ++$i) { \DB::table('tags')->insert(['name' => 'Bounded lookup '.$i]); }
+try {
+    $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Never create from partial lookup'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'bounded-tag-lookup-01']);
+    throw new \RuntimeException('An incomplete tag lookup created a tag.');
+} catch (\Mcp\Exception\ToolCallException $exception) {
+    if (!str_contains($exception->getMessage(), 'safe scan limit')) { throw $exception; }
+}
+if (\DB::table('tags')->where('name', 'Never create from partial lookup')->exists()) { throw new \RuntimeException('Partial lookup mutated tags.'); }
+// The indexed fast path must still resolve an exact name beyond the fallback scan bound.
+$tailTag = \DB::table('tags')->insertGetId(['name' => 'Exact tail tag']);
+\DB::table('conversation_tag')->insert(['conversation_id' => $ticketA, 'tag_id' => $tailTag]);
+$tailEdit = $mutationTools->setTicketTags(['ticket_id' => $ticketLimited, 'tags' => ['Exact tail tag'], 'action' => 'add', 'idempotency_key' => 'bounded-tag-lookup-02']);
+if (!in_array($tailTag, array_column($tailEdit['tags'], 'id'), true)) { throw new \RuntimeException('Indexed exact-name lookup scanned the catalogue.'); }
 $setUser($limited);
 
 $provider = new \Modules\McpServer\Providers\McpServerServiceProvider($app);

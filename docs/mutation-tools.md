@@ -97,3 +97,11 @@ The script races two independent PHP/database connections on the same ticket, th
 races case variants of one new global name across different tickets. It verifies
 blocked row-lock acquisition, preserved assignments, a single tag, and correct counters.
 It refuses a nonempty database; use a fresh database for each run.
+
+Tag name lookups first use the native name index. If database collation does not
+resolve a Unicode case variant (or the name is absent), the fallback inspects at most
+`MCP_SERVER_TAG_LOOKUP_SCAN_LIMIT` rows (default 2,000; clamped to 200–10,000).
+An unresolved lookup that reaches this bound is rejected without writes, rather than
+assuming a name is absent and creating a duplicate. Exact existing names still work
+beyond the fallback bound. Administrators of large catalogues can increase the limit
+within the stated maximum; lookup work under locks remains bounded.

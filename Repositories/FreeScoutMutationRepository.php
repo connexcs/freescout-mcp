@@ -368,15 +368,28 @@ final class FreeScoutMutationRepository implements MutationRepository
     {
         $wanted = [];
         foreach ($names as $name) { $wanted[\Modules\McpServer\Support\TagEdit::key($name)] = true; }
-        $found = []; $after = 0;
-        while ($wanted) {
-            $rows = \DB::table('tags')->where('id', '>', $after)->orderBy('id')->limit(200)->get(['id', 'name']);
+        $found = [];
+        // The native name index resolves exact names and case variants on common CI collations.
+        foreach (\DB::table('tags')->whereIn('name', $names)->orderBy('id')->limit(count($names))->get(['id', 'name']) as $row) {
+            $key = \Modules\McpServer\Support\TagEdit::key((string) $row->name);
+            if (isset($wanted[$key])) { $found[$key] = $row; unset($wanted[$key]); }
+        }
+        $after = 0; $scanned = 0;
+        $maximum = max(200, min(10000, (int) config('mcpserver.tag_lookup_scan_limit', 2000)));
+        while ($wanted && $scanned < $maximum) {
+            $size = min(200, $maximum - $scanned);
+            $rows = \DB::table('tags')->where('id', '>', $after)->orderBy('id')->limit($size)->get(['id', 'name']);
+            $scanned += count($rows);
             foreach ($rows as $row) {
                 $key = \Modules\McpServer\Support\TagEdit::key((string) $row->name);
                 if (isset($wanted[$key])) { $found[$key] = $row; unset($wanted[$key]); }
                 $after = (int) $row->id;
             }
-            if (count($rows) < 200) { break; }
+            if (count($rows) < $size) { break; }
+        }
+        if ($wanted && $scanned >= $maximum && \DB::table('tags')->where('id', '>', $after)->exists()) {
+            // An incomplete catalogue must never be mistaken for an absent name.
+            throw new ToolCallException('Tag lookup exceeded its safe scan limit; use an existing exact name or ask an administrator to configure MCP_SERVER_TAG_LOOKUP_SCAN_LIMIT.');
         }
         return $found;
     }
