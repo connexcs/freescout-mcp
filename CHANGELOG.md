@@ -11,6 +11,11 @@
   is verified; after completed migrations recovery finishes forward. FreeScout HTTP traffic answers 503 during
   the critical update phase and while any recovery journal remains. Available from the release that contains it; earlier versions are upgraded
   by hand once.
+- Settings → MCP Server shows the installed and latest release (checked on demand, remembered for six hours) with an
+  **Update Now** button for administrators, in the same style as FreeScout's own module update row. The button asks for
+  confirmation, then queues a job that runs the same upgrade in FreeScout's queue worker; progress and the outcome are
+  shown on the page. It is unavailable while the queue driver is `sync`, while an update is already running, or when
+  nothing newer is published. The web process never runs the update itself.
 
 ## 1.1.0 — 2026-12-07
 

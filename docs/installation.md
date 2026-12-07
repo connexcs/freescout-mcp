@@ -88,6 +88,10 @@ php artisan mcpserver:upgrade           # show release notes, ask, then upgrade
 
 The command takes the latest non-draft, non-prerelease GitHub Release of `connexcs/freescout-mcp`, downloads `McpServer-<version>.zip` over HTTPS from GitHub only, verifies its published SHA-256 file, rejects archives with unsafe paths, links, a different module alias or a version that does not match the release, then swaps the directory, runs `php artisan migrate --force` and `php artisan freescout:clear-cache` in fresh processes, and journals recovery. Failures before migration begins restore old code; a failed or interrupted migration requires database-compatibility verification before directory recovery; after migration succeeds, recovery keeps new code and completes cache clearing and archival. The previous module is kept in `storage/app/mcpserver/backups` (the newest three). The database is not backed up or rolled back by the command: take a database backup first, as in the manual steps above.
 
+#### Update from the settings page
+
+Administrators can also update from **Settings → MCP Server → Module Updates**. **Check for updates** looks up the latest release (the result is remembered for six hours; opening the page never contacts GitHub). When a newer release exists, **Update Now** asks for confirmation and queues a job; an explicitly configured background queue worker, running as the account that owns the files, runs the same steps as the command above, and the page shows progress and the result. The button is unavailable when `QUEUE_DRIVER` is `sync` (the update must not run inside a web request), while another update is running, or when nothing newer is published. The web process itself never replaces files or runs `artisan`.
+
 Requirements: the PHP `curl` and `zip` extensions, `proc_open` not listed in `disable_functions`, and write access to `Modules/`. If `posix_kill` is disabled or process-group termination fails, the journal and new tree are retained for operator recovery; rollback never starts while that child may still be running. The endpoint answers `503` with `Retry-After` while an upgrade journal exists, including when interrupted recovery is needed. The checksum proves the download matches the published file; it does not protect against a compromised repository, so the trust anchor is the `connexcs/freescout-mcp` GitHub repository.
 
 Migrations preserve existing personal tokens, OAuth connections, idempotency rows, and audit rows. Never roll back only the database migrations while running newer module code. For a rollback, restore both the previous module directory and its matching database backup.
@@ -96,6 +100,10 @@ Migrations preserve existing personal tokens, OAuth connections, idempotency row
 
 Deactivate the module before removing its directory. Removing the code does not automatically delete MCP database tables. Retaining them permits later reinstallation without losing token metadata or audits; remove them only under an explicit data-retention decision and after a backup.
 
+Queued/running requests expire after 30 minutes, longer than the job timeout. A
+new request gets a new identity: late or duplicate deliveries of an old request
+cannot claim it or overwrite its progress. If an interruption leaves a swap journal,
+run the recovery command before retrying; do not delete state files manually.
 ### Atomic upgrade requirements and interruption recovery
 
 Automated upgrades require Linux `renameat2(RENAME_EXCHANGE)`, Python 3 with ctypes,
@@ -159,3 +167,27 @@ then use `--recover --confirm-children-stopped --confirm-migrations-complete` to
 keep the new code and finish forward. Unknown journal phases are rejected without
 changing files. Recovery-time child failures retain inherited locks and record the
 child PID in the journal, just like failures during a fresh upgrade.
+
+### Required queue worker for settings updates
+
+`schedule:run` alone does not consume this update job. Run a supervised, long-lived
+CLI worker for the configured queue connection and queue, for example:
+
+```bash
+php artisan queue:work database --queue=custom-module-updates --sleep=3 --tries=1 --timeout=1500
+```
+
+Replace `database` and `custom-module-updates` with the actual connection and queue
+from `config/queue.php`. Configure a process supervisor to restart the worker after
+exit or cache-clear restarts, and run it as the FreeScout file owner. The worker's
+CLI PHP must enable PCNTL asynchronous signals and alarms; the job validates these
+functions and enforces its own 1500-second deadline, even outside daemon mode.
+The status lease is 1800 seconds. A worker killed before it can report failure
+expires through that lease; any surviving artisan child still holds deployment
+locks and a recovery journal, so it cannot race another filesystem upgrade.
+
+After each upgrade job returns, it sets Laravel's active worker `shouldQuit` flag.
+Laravel acknowledges the job before exiting its daemon loop, and the configured
+supervisor then starts a fresh PHP process. This also applies after failures that
+may have left new module code installed, preventing later jobs from reusing old
+module class definitions. A deadline exit already terminates the worker directly.

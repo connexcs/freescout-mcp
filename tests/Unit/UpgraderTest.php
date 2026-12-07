@@ -210,6 +210,43 @@ final class UpgraderTest extends TestCase
         self::assertFalse(UpgradeLock::isSwapping($this->root.'/storage/framework/mcpserver-upgrade.lock'));
     }
 
+    public function testUnexpectedMigrationErrorsRequireVerifiedRecovery(): void
+    {
+        $this->runner->onRun = function (array $command): void {
+            if (($command[2] ?? '') === 'migrate') {
+                throw new \TypeError('something unforeseen');
+            }
+        };
+
+        try {
+            $this->upgrader()->upgrade($this->release, $this->log());
+            self::fail('expected a failure');
+        } catch (UpgradeException $e) {
+            self::assertStringContainsString('Journal retained', $e->getMessage());
+            self::assertStringContainsString('something unforeseen', $e->getMessage());
+        }
+
+        self::assertSame('1.2.0', $this->installedVersionOnDisk());
+        self::assertTrue(UpgradeLock::isSwapping($this->root.'/storage/framework/mcpserver-upgrade.lock'));
+        $this->runner->onRun = null;
+        $this->upgrader()->recover(true, true);
+        self::assertSame('1.2.0', $this->installedVersionOnDisk());
+    }
+
+    public function testPostSwapLoggerFailureRestoresTheOldDirectory(): void
+    {
+        try {
+            $this->upgrader()->upgrade($this->release, function (string $line): void {
+                if (str_starts_with($line, 'Swapped Modules/')) { throw new \RuntimeException('logger failed'); }
+            });
+            self::fail('Expected logger failure.');
+        } catch (UpgradeException $exception) {
+            self::assertStringContainsString('Rolled back', $exception->getMessage());
+        }
+        self::assertSame('1.1.0', $this->installedVersionOnDisk());
+        self::assertFileExists($this->module.'/old-marker.txt');
+    }
+
     public function testCacheClearFailureRetainsMigratedCodeAndRecoveryFinishesArchival(): void
     {
         $this->runner->failOn = 'freescout:clear-cache';

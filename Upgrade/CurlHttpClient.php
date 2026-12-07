@@ -9,6 +9,8 @@ namespace Modules\McpServer\Upgrade;
 final class CurlHttpClient implements HttpClient
 {
     private const MAX_REDIRECTS = 5;
+    private const QUICK_TIMEOUT_SECONDS = 30;
+    private const DOWNLOAD_TIMEOUT_SECONDS = 180;
 
     public static function isAllowedUrl(string $url): bool
     {
@@ -30,7 +32,7 @@ final class CurlHttpClient implements HttpClient
     public function get(string $url, int $maxBytes): string
     {
         $handle = fopen('php://temp', 'w+b');
-        $this->fetch($url, $handle, $maxBytes, ['Accept: application/vnd.github+json']);
+        $this->fetch($url, $handle, $maxBytes, ['Accept: application/vnd.github+json'], self::QUICK_TIMEOUT_SECONDS);
         rewind($handle);
         $body = (string) stream_get_contents($handle);
         fclose($handle);
@@ -46,7 +48,7 @@ final class CurlHttpClient implements HttpClient
         }
 
         try {
-            $this->fetch($url, $handle, $maxBytes, []);
+            $this->fetch($url, $handle, $maxBytes, [], self::DOWNLOAD_TIMEOUT_SECONDS);
         } catch (\Throwable $e) {
             fclose($handle);
             @unlink($destination);
@@ -57,8 +59,12 @@ final class CurlHttpClient implements HttpClient
     }
 
     /** @param resource $handle @param list<string> $headers */
-    private function fetch(string $url, $handle, int $maxBytes, array $headers): void
+    private function fetch(string $url, $handle, int $maxBytes, array $headers, int $timeout): void
     {
+        if (!function_exists('curl_init')) {
+            throw new UpgradeException('The PHP curl extension is not available.');
+        }
+
         for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
             if (!self::isAllowedUrl($url)) {
                 throw new UpgradeException('Refusing to fetch from an unexpected location ('.$this->hostOf($url).').');
@@ -79,7 +85,7 @@ final class CurlHttpClient implements HttpClient
                 CURLOPT_FOLLOWLOCATION => false,
                 CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
                 CURLOPT_CONNECTTIMEOUT => 10,
-                CURLOPT_TIMEOUT => 180,
+                CURLOPT_TIMEOUT => $timeout,
                 CURLOPT_SSL_VERIFYPEER => true,
                 CURLOPT_SSL_VERIFYHOST => 2,
                 CURLOPT_USERAGENT => 'freescout-mcp-upgrade',

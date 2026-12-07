@@ -38,6 +38,9 @@ Route::group([
     'namespace' => 'Modules\\McpServer\\Http\\Controllers',
     'middleware' => ['web', 'auth'],
 ], function () {
+    Route::post('/mcp-server/update/check', 'UpdateController@check')->name('mcpserver.update.check');
+    Route::post('/mcp-server/update/start', 'UpdateController@start')->name('mcpserver.update.start');
+    Route::get('/mcp-server/update/status', 'UpdateController@status')->name('mcpserver.update.status');
     Route::get('/users/mcp-tokens/{id}', 'TokenController@index')->name('mcpserver.tokens.index');
     Route::post('/users/mcp-tokens/{id}', 'TokenController@create')->name('mcpserver.tokens.create');
     Route::delete('/users/mcp-tokens/{id}/{tokenId}', 'TokenController@revoke')->name('mcpserver.tokens.revoke');

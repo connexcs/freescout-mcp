@@ -67,6 +67,8 @@ final class Upgrader
         return $version;
     }
 
+    public function hasRecoveryJournal(): bool { return file_exists($this->lockPath.'.journal'); }
+
     /** @return array{installed: string, latest: Release, update_available: bool} */
     public function check(): array
     {
