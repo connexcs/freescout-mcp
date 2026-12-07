@@ -14,6 +14,7 @@ use Modules\McpServer\Upgrade\Upgrader;
 final class UpgradeCommand extends Command
 {
     protected $signature = 'mcpserver:upgrade
+        {--workers-drained : Confirm all HTTP workers predating the traffic gate were drained and restarted}
         {--confirm-children-stopped : Confirm stopped artisan children and database compatibility for an uncertain interrupted migration}
         {--recover : Restore the previous module after an interrupted upgrade, without contacting GitHub}
         {--check : Only report the installed and the latest published version}
@@ -45,7 +46,9 @@ final class UpgradeCommand extends Command
             $storage.'/backups',
             UpgradeLock::defaultPath(),
             base_path('artisan'),
-            PHP_SAPI === 'cli' ? PHP_BINARY : 'php'
+            PHP_SAPI === 'cli' ? PHP_BINARY : 'php',
+            3,
+            (bool) ($this->option('workers-drained') || config('mcpserver.upgrade_traffic_gate_ready', false))
         );
 
         try {

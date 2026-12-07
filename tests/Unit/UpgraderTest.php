@@ -51,7 +51,7 @@ final class UpgraderTest extends TestCase
         return new Release('v'.$version, $version, $base.$name, $base.$name.'.sha256', 'https://example.test/r', 'notes');
     }
 
-    private function upgrader(?Release $latest = null, int $keep = 3): Upgrader
+    private function upgrader(?Release $latest = null, int $keep = 3, bool $trafficGateReady = true): Upgrader
     {
         $latest = $latest ?? $this->release;
         $source = new class($latest) implements ReleaseSource {
@@ -79,7 +79,8 @@ final class UpgraderTest extends TestCase
             $this->root.'/storage/framework/mcpserver-upgrade.lock',
             $this->root.'/artisan',
             '/usr/bin/php',
-            $keep
+            $keep,
+            $trafficGateReady
         );
     }
 
@@ -139,6 +140,13 @@ final class UpgraderTest extends TestCase
         $method->invoke($this->upgrader(), $root.'/McpServer-link', $root);
         self::assertFalse(is_link($root.'/McpServer-link'));
         self::assertFileExists($root.'/target/keep');
+    }
+
+    public function testUpgradeRequiresInitialWorkerDrainAcknowledgment(): void
+    {
+        $this->expectException(UpgradeException::class);
+        $this->expectExceptionMessage('Drain and restart');
+        $this->upgrader(null, 3, false)->upgrade($this->release, $this->log());
     }
 
     public function testCheckReportsAnAvailableUpdate(): void
@@ -268,6 +276,24 @@ final class UpgraderTest extends TestCase
         self::assertSame('1.2.0', $this->installedVersionOnDisk());
         self::assertFileExists($state['backup'].'/old-marker.txt');
         self::assertFileDoesNotExist($journal);
+    }
+
+    public function testPreparedRecoveryRetainsTheJournalWhenCacheClearFails(): void
+    {
+        $this->runner->failOn = 'freescout:clear-cache';
+        try {
+            $this->upgrader()->upgrade($this->release, function (string $line): void {
+                if (str_starts_with($line, 'Swapped Modules/')) { throw new \RuntimeException('before migration'); }
+            });
+            self::fail('Expected failed recovery cache clearing.');
+        } catch (UpgradeException $exception) { self::assertStringContainsString('clear-cache failed', $exception->getMessage()); }
+        $lock = $this->root.'/storage/framework/mcpserver-upgrade.lock';
+        self::assertSame('1.1.0', $this->installedVersionOnDisk());
+        self::assertFileExists($lock.'.journal');
+        self::assertTrue(UpgradeLock::isSwapping($lock));
+        $this->upgrader()->recover();
+        self::assertFileDoesNotExist($lock.'.journal');
+        self::assertFalse(UpgradeLock::isSwapping($lock));
     }
 
     public function testBadChecksumChangesNothing(): void

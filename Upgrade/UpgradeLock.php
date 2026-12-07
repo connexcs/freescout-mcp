@@ -64,6 +64,7 @@ final class UpgradeLock
 
     public function acquireTrafficWrite(): void
     {
+        if (is_resource($this->trafficHandle)) { return; }
         $handle = @fopen($this->path.'.traffic', 'c+');
         if ($handle === false || !flock($handle, LOCK_EX)) {
             if (is_resource($handle)) { fclose($handle); }

@@ -140,3 +140,14 @@ retry transient 503 responses. CLI migration children skip the HTTP reader lease
 A migration error may leave a partially changed schema, so it never triggers an
 automatic directory rollback. Verify or restore the database before confirming
 recovery; take the database backup required by the upgrade instructions.
+
+### Enable the traffic gate before the first automated upgrade
+
+The shared request lease cannot protect an HTTP worker that booted older provider
+code. During the initial manual installation of the updater, externally drain all
+existing HTTP requests and restart PHP-FPM (or the actual HTTP application workers).
+Only then set `MCP_SERVER_UPGRADE_TRAFFIC_GATE_READY=true` and clear configuration
+caches. Automated upgrades and recovery refuse to modify code until this setup is
+acknowledged. CLI operators may instead pass `--workers-drained` after performing
+the same external drain/restart. The setting attests to deployment setup; it does
+not itself restart workers. Repeat the drain if deploying code that bypasses the gate.
