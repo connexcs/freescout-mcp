@@ -15,7 +15,7 @@ The release ZIP already contains production Composer dependencies. Do not run Co
 Download `McpServer-<version>.zip` and `McpServer-<version>.zip.sha256` from the repository's GitHub Releases page and verify the archive before use:
 
 ```bash
-sha256sum -c McpServer-<version>.zip.sha256
+sha256sum -c McpServer-1.1.0.zip.sha256
 ```
 
 The archive contains one top-level `McpServer` directory. For a FreeScout installation at `/var/www/html`:
