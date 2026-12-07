@@ -43,6 +43,12 @@ final class SearchPaginationTest extends TestCase
         self::assertSame(['rows' => [], 'has_more' => false], AuthorizedPage::select($candidates, function () { return false; }, 2));
     }
 
+    public function testNumberedPagesHaveNoArbitraryTenThousandPageCap(): void
+    {
+        $result = (new ReadToolService(new FakeReadRepository()))->searchTickets(['page' => 10001, 'limit' => 1]);
+        self::assertSame([], $result['items']);
+    }
+
     /** @dataProvider invalidArguments */
     public function testRejectsAmbiguousPaginationAndAssigneeModes(array $arguments): void
     {
@@ -52,6 +58,6 @@ final class SearchPaginationTest extends TestCase
 
     public static function invalidArguments(): array
     {
-        return [[['page' => 1, 'cursor' => '']], [['page' => 0]], [['assignee' => 'any', 'assignee_id' => 1]], [['assignee' => 'user']], [['state' => 'draft']]];
+        return [[['page' => 1, 'cursor' => '']], [['page' => 0]], [['page' => PHP_INT_MAX, 'limit' => 100]], [['assignee' => 'any', 'assignee_id' => 1]], [['assignee' => 'user']], [['state' => 'draft']]];
     }
 }

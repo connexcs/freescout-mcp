@@ -72,8 +72,9 @@ cannot be combined with an ID. `state` defaults to `published`; `deleted` explic
 selects deleted tickets, still subject to the native FreeScout view policy and mailbox
 and assigned-only restrictions. Draft conversations are excluded from search.
 
-`page` is one-based (1–10000), uses `limit` as page size, and cannot be supplied with
-`cursor`. Numbered responses add `page` and `next_page`; all responses retain
+`page` is one-based, uses `limit` as page size, and cannot be supplied with
+`cursor`. Offsets must fit a platform integer; there is no fixed page-count cap.
+Numbered responses add `page` and `next_page`; all responses retain
 `next_cursor`. No global counts are exposed. Both modes order by descending ticket ID
 and skip denied records before counting results, scanning until an authorized lookahead
 or exhaustion. For a stable dataset both enumerate every authorized match. New records

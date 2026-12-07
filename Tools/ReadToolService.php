@@ -68,8 +68,8 @@ final class ReadToolService
         }
         if (array_key_exists('page', $arguments)) {
             if (array_key_exists('cursor', $arguments)) { throw new ToolCallException('page and cursor cannot be combined.'); }
-            $page = filter_var($arguments['page'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 10000]]);
-            if (false === $page) { throw new ToolCallException('page must be between 1 and 10000.'); }
+            $page = filter_var($arguments['page'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if (false === $page || $page - 1 > intdiv(PHP_INT_MAX, $this->limit($arguments))) { throw new ToolCallException('page must be positive and its offset must fit a platform integer.'); }
             $filters['page'] = (int) $page;
         }
         return $this->repository->searchTickets($query, $filters, $this->limit($arguments), $this->cursor($arguments));

@@ -27,7 +27,7 @@ final class ReadToolCatalogue
             'state' => ['type' => 'string', 'enum' => ['published', 'deleted'], 'default' => 'published'],
             'created_since' => ['type' => 'string', 'maxLength' => 64, 'description' => 'Inclusive ISO timestamp with timezone or positive duration: 7d, 24h, 30m.'],
             'updated_since' => ['type' => 'string', 'maxLength' => 64, 'description' => 'Inclusive ISO timestamp with timezone or positive duration, evaluated at request start in UTC.'],
-            'page' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 10000, 'description' => 'One-based authorized result page; cannot be combined with cursor.'],
+            'page' => ['type' => 'integer', 'minimum' => 1, 'description' => 'One-based authorized result page; cannot be combined with cursor.'],
         ];
         if ($this->tools->tagsAvailable()) { $searchProperties['tag'] = ['type' => 'string', 'minLength' => 1, 'maxLength' => 191, 'description' => 'Optional exact tag-name filter.']; }
         $this->add($builder, 'freescout_search_tickets', 'Search tickets', 'Search only tickets visible to the authenticated FreeScout user.', [$this->tools, 'searchTickets'], $this->schema($searchProperties));
