@@ -87,7 +87,7 @@ final class UpgradeServiceTest extends TestCase
         self::assertFalse($this->h->status()->isBusy(), 'a failed update must not block the next attempt');
     }
 
-    public function testARolledBackUpdateIsRecordedAsFailed(): void
+    public function testUncertainMigrationIsRecordedAsFailedAndKeptForRecovery(): void
     {
         $this->h->publish('1.2.0');
         $this->h->runner->failOn = 'migrate';
@@ -96,9 +96,9 @@ final class UpgradeServiceTest extends TestCase
 
         $status = $this->h->status()->read();
         self::assertSame('failed', $status['state']);
-        self::assertStringContainsString('Rolled back to 1.1.0', $status['message']);
-        self::assertSame('1.1.0', $this->onDisk());
-        self::assertFileExists($this->h->module.'/old-marker.txt');
+        self::assertStringContainsString('Journal retained', $status['message']);
+        self::assertSame('1.2.0', $this->onDisk());
+        self::assertFileExists($this->h->module.'/new-marker.txt');
     }
 
     public function testUnexpectedErrorsAreRecordedToo(): void

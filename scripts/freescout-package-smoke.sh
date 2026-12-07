@@ -20,5 +20,6 @@ trap cleanup EXIT
 unzip -q "$archive" -d "$stage_dir"
 php "$root_dir/scripts/freescout-runtime-smoke.php" "$freescout_root" "$stage_dir/McpServer"
 php "$root_dir/scripts/freescout-view-smoke.php" "$freescout_root" "$stage_dir/McpServer"
+APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE=:memory: php "$root_dir/scripts/freescout-upgrade-queue-smoke.php" "$freescout_root" "$stage_dir/McpServer"
 printf 'Packaged module passed in the FreeScout dependency runtime.\n'
 

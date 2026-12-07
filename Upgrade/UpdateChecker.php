@@ -33,7 +33,8 @@ final class UpdateChecker
         $cache = $this->readCache();
 
         if ($refresh && $this->isStale($now)) {
-            $cache = $this->refresh($now);
+            try { $cache = $this->refresh($now); }
+            catch (UpgradeException $exception) { $cache['error'] = $exception->getMessage(); }
         }
 
         $installed = null;
@@ -91,12 +92,14 @@ final class UpdateChecker
         }
 
         $dir = dirname($this->cachePath);
-        if (is_dir($dir) || @mkdir($dir, 0775, true) || is_dir($dir)) {
-            $tmp = $this->cachePath.'.'.bin2hex(random_bytes(4)).'.tmp';
-            if (@file_put_contents($tmp, json_encode($cache)) !== false) {
-                @rename($tmp, $this->cachePath);
-            }
+        if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
+            throw new UpgradeException('Cannot persist the update cache; check storage permissions.');
+        }
+        $tmp = $this->cachePath.'.'.bin2hex(random_bytes(4)).'.tmp';
+        $json = json_encode($cache, JSON_THROW_ON_ERROR);
+        if (@file_put_contents($tmp, $json) !== strlen($json) || !@rename($tmp, $this->cachePath)) {
             @unlink($tmp);
+            throw new UpgradeException('Cannot persist the update cache; check storage permissions.');
         }
 
         return $cache;

@@ -226,7 +226,7 @@ final class UpgraderTest extends TestCase
         self::assertSame('freescout:clear-cache', $last[2], 'cache is cleared again after the rollback');
     }
 
-    public function testAnyUnexpectedErrorAfterTheSwapAlsoRollsBack(): void
+    public function testUnexpectedMigrationErrorsRequireVerifiedRecovery(): void
     {
         $this->runner->onRun = function (array $command): void {
             if (($command[2] ?? '') === 'migrate') {
@@ -238,13 +238,15 @@ final class UpgraderTest extends TestCase
             $this->upgrader()->upgrade($this->release, $this->log());
             self::fail('expected a failure');
         } catch (UpgradeException $e) {
-            self::assertStringContainsString('Upgrade failed (TypeError)', $e->getMessage());
-            self::assertStringContainsString('Rolled back to 1.1.0', $e->getMessage());
+            self::assertStringContainsString('Journal retained', $e->getMessage());
+            self::assertStringContainsString('something unforeseen', $e->getMessage());
         }
 
+        self::assertSame('1.2.0', $this->installedVersionOnDisk());
+        self::assertTrue(UpgradeLock::isSwapping($this->root.'/storage/framework/mcpserver-upgrade.lock'));
+        $this->runner->onRun = null;
+        $this->upgrader()->recover(true);
         self::assertSame('1.1.0', $this->installedVersionOnDisk());
-        self::assertFileExists($this->module.'/old-marker.txt');
-        self::assertFalse(UpgradeLock::isSwapping($this->root.'/storage/framework/mcpserver-upgrade.lock'));
     }
 
     public function testPostSwapLoggerFailureRestoresTheOldDirectory(): void

@@ -77,6 +77,15 @@ final class UpgradeStatusTest extends TestCase
         self::assertSame('Bob', $this->status->read()['by']);
     }
 
+    public function testStatusGuardFailureIsAnActionableStorageError(): void
+    {
+        mkdir($this->dir.'/blocked.guard');
+        $status = new \Modules\McpServer\Upgrade\UpgradeStatus($this->dir.'/blocked');
+        $this->expectException(\Modules\McpServer\Upgrade\UpgradeException::class);
+        $this->expectExceptionMessage('storage permissions');
+        $status->tryQueue('Ann');
+    }
+
     public function testPersistenceFailureRejectsQueueing(): void
     {
         mkdir($this->dir.'/occupied');

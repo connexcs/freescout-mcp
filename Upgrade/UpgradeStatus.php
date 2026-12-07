@@ -58,7 +58,7 @@ final class UpgradeStatus
     {
         $guard = $this->guard();
         if ($guard === null) {
-            return false;
+            throw new UpgradeException('Cannot lock the upgrade status; check storage permissions.');
         }
 
         try {

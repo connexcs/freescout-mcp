@@ -47,7 +47,12 @@ final class UpdateController extends Controller
         $user = auth()->user();
         $name = trim($user->first_name.' '.$user->last_name) ?: (string) $user->email;
         $status = UpgraderFactory::status();
-        if (!$status->tryQueue($name)) {
+        try {
+            $queued = $status->tryQueue($name);
+        } catch (\Modules\McpServer\Upgrade\UpgradeException $exception) {
+            return $this->error(__('Cannot save the update request. Check upgrade storage permissions.'));
+        }
+        if (!$queued) {
             return $this->error(__('An update is already queued or running.'));
         }
 

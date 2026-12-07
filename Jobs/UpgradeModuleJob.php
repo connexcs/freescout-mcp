@@ -27,7 +27,6 @@ final class UpgradeModuleJob implements ShouldQueue
     public function __construct(string $requestId)
     {
         $this->requestId = $requestId;
-        $this->onQueue('default');
     }
 
     public function handle()

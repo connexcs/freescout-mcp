@@ -1,0 +1,29 @@
+<?php
+
+// Dispatch only into an isolated in-memory queue. Never consumes a job or upgrades files.
+$root = isset($argv[1]) ? realpath($argv[1]) : false;
+$module = isset($argv[2]) ? realpath($argv[2]) : dirname(__DIR__);
+if (!$root || !$module || !is_file($root.'/bootstrap/app.php')) { fwrite(STDERR, "Supply FreeScout and module roots.\n"); exit(2); }
+require $root.'/vendor/autoload.php';
+require $module.'/vendor/autoload.php';
+$app = require $root.'/bootstrap/app.php';
+$app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+error_reporting(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED);
+set_exception_handler(function ($exception) { fwrite(STDERR, get_class($exception).': '.$exception->getMessage()."\n"); exit(1); });
+if (!$app->environment('testing') || 'sqlite' !== config('database.default') || ':memory:' !== config('database.connections.sqlite.database')) {
+    fwrite(STDERR, "Requires APP_ENV=testing, DB_CONNECTION=sqlite and DB_DATABASE=:memory:.\n"); exit(2);
+}
+\Schema::create('jobs', function ($table) {
+    $table->increments('id'); $table->string('queue'); $table->longText('payload');
+    $table->unsignedTinyInteger('attempts'); $table->unsignedInteger('reserved_at')->nullable();
+    $table->unsignedInteger('available_at'); $table->unsignedInteger('created_at');
+});
+config(['queue.default' => 'database', 'queue.connections.database' => [
+    'driver' => 'database', 'table' => 'jobs', 'queue' => 'custom-module-updates', 'retry_after' => 1600,
+]]);
+$app->make(\Illuminate\Contracts\Bus\Dispatcher::class)->dispatch(new \Modules\McpServer\Jobs\UpgradeModuleJob('queue-routing-test'));
+$queued = \DB::table('jobs')->first();
+if (!$queued || 'custom-module-updates' !== $queued->queue || 1 !== \DB::table('jobs')->count()) {
+    throw new \RuntimeException('Upgrade dispatch did not inherit the configured connection queue.');
+}
+fwrite(STDOUT, "Upgrade job dispatch inherits the configured database queue; no job executed.\n");

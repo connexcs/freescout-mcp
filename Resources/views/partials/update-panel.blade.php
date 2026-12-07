@@ -92,7 +92,7 @@
         var button = $(this);
         showModalConfirm(
             '<span class="text-danger"><i class="glyphicon glyphicon-exclamation-sign"></i> ' +
-            {!! json_encode(__('Update the MCP Server module? Make sure you have a recent database backup: the update does not back up the database. The MCP endpoint is unavailable for a few seconds.'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) !!} +
+            {!! json_encode(__('Update the MCP Server module? Make sure you have a recent database backup: the update does not back up the database. FreeScout will be temporarily unavailable during the update. If it is interrupted, administrator recovery may be needed.'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) !!} +
             '</span>',
             'confirm-mcpserver-update',
             {
@@ -137,7 +137,10 @@
                     }
                 }).fail(function() {
                     // The app can be briefly unavailable while the files are swapped; keep trying.
-                    if (++failures > 60) { clearInterval(timer); }
+                    if (++failures > 450) {
+                        clearInterval(timer);
+                        showFloatingAlert('error', {!! json_encode(__('Update status remains unavailable. Check server logs and the documented upgrade recovery procedure.'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) !!}, true);
+                    }
                 });
             }, 4000);
         })();

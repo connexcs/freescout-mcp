@@ -96,6 +96,16 @@ final class UpdateCheckerTest extends TestCase
         self::assertStringNotContainsString('secret', $state['error']);
     }
 
+    public function testCachePersistenceFailureIsReportedInsteadOfAcknowledgingAnUncachedRelease(): void
+    {
+        $this->h->publish('1.2.0');
+        mkdir($this->h->cachePath(), 0775, true);
+        $state = $this->h->checker()->state(true);
+        self::assertStringContainsString('Cannot persist', $state['error']);
+        self::assertNull($state['latest']);
+        self::assertFalse($state['update_available']);
+    }
+
     public function testForgetClearsTheCache(): void
     {
         $this->h->publish('1.2.0');
