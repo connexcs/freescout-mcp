@@ -20,9 +20,9 @@ final class FakeMutationRepository implements MutationRepository
         return ['ticket_id' => $ticketId, 'status' => $status, 'assignee_id' => $assigneeId];
     }
 
-    public function createDraftReply(int $ticketId, string $body, array $cc, array $bcc): array
+    public function createDraftReply(int $ticketId, string $body, ?array $cc, ?array $bcc, ?array $to = null, string $bodyFormat = 'plain'): array
     {
-        $this->calls[] = ['draft', $ticketId, $body, $cc, $bcc];
+        $this->calls[] = ['draft', $ticketId, $body, $cc, $bcc, $to, $bodyFormat];
         return ['ticket_id' => $ticketId, 'thread_id' => 11, 'sent' => false];
     }
 

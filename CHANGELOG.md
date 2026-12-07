@@ -4,6 +4,8 @@
 
 ### Added
 
+- Unsent draft replies support safe Markdown and explicit TO/CC/BCC overrides.
+  Omitted recipients inherit the existing exchange; empty CC/BCC lists clear them.
 - Ticket search: UTC date boundaries, explicit assignee/state filters, and numbered
   authorized pages alongside cursors. Search now scans beyond denied candidate windows.
 - Read-only ticket analysis extracts bounded deterministic signals with thread evidence,
