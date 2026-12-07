@@ -64,6 +64,19 @@ final class UpgradeStatusTest extends TestCase
         self::assertTrue($this->status->claim($replacement, 1003 + UpgradeStatus::STALE_AFTER_SECONDS));
     }
 
+    public function testAbortedWorkerCanFailItsOwnRequestButNotAnotherDeliveryOrReplacement(): void
+    {
+        $this->status->tryQueue('Ann', 1000); $id = $this->status->queuedId();
+        self::assertTrue($this->status->claim($id, 1001, 111));
+        self::assertFalse($this->status->failAborted($id, 222, 'duplicate stopped'));
+        self::assertSame('running', $this->status->read()['state']);
+        self::assertTrue($this->status->failAborted($id, 111, 'owner stopped'));
+        self::assertSame('failed', $this->status->read()['state']);
+        $this->status->tryQueue('Bob');
+        self::assertFalse($this->status->failAborted($id, 111, 'late callback'));
+        self::assertSame('Bob', $this->status->read()['by']);
+    }
+
     public function testPersistenceFailureRejectsQueueing(): void
     {
         mkdir($this->dir.'/occupied');

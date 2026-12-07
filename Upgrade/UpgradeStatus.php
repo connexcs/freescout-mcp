@@ -34,6 +34,7 @@ final class UpgradeStatus
         return [
             'state' => $state,
             'job_id' => (string) ($data['job_id'] ?? ''),
+            'worker_pid' => (int) ($data['worker_pid'] ?? 0),
             'since' => (int) ($data['since'] ?? 0),
             'by' => (string) ($data['by'] ?? ''),
             'message' => (string) ($data['message'] ?? ''),
@@ -84,15 +85,31 @@ final class UpgradeStatus
     }
 
     /** Exactly one delivery can claim a queued request; late deliveries cannot revive it. */
-    public function claim(string $id, ?int $now = null): bool
+    public function claim(string $id, ?int $now = null, ?int $workerPid = null): bool
     {
         $guard = $this->guard();
         if ($guard === null) { throw new UpgradeException('Cannot lock the upgrade status.'); }
         try {
             $current = $this->read();
             if ('' === $id || $current['job_id'] !== $id || 'queued' !== $current['state'] || !$this->isBusy($now)) { return false; }
+            $current['worker_pid'] = $workerPid ?? (int) getmypid();
             $current['state'] = 'running'; $current['since'] = $now ?? time();
             $this->write($current);
+            return true;
+        } finally { flock($guard, LOCK_UN); fclose($guard); }
+    }
+
+    /** Only the owning worker may report an aborted running delivery. */
+    public function failAborted(string $id, int $workerPid, string $message): bool
+    {
+        $guard = $this->guard();
+        if ($guard === null) { throw new UpgradeException('Cannot lock the upgrade status.'); }
+        try {
+            $current = $this->read();
+            if ('' === $id || $current['job_id'] !== $id || !in_array($current['state'], ['queued', 'running'], true)) { return false; }
+            if ('running' === $current['state'] && $current['worker_pid'] !== $workerPid) { return false; }
+            $current['state'] = 'failed'; $current['since'] = time(); $current['message'] = $message;
+            $this->persist($current);
             return true;
         } finally { flock($guard, LOCK_UN); fclose($guard); }
     }

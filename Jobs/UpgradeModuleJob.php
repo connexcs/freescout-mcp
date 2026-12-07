@@ -38,7 +38,7 @@ final class UpgradeModuleJob implements ShouldQueue
     /** Called when the worker kills or aborts the job before it could record an outcome. */
     public function failed($exception = null)
     {
-        // A duplicate delivery's failed callback must not overwrite the active owner.
-        // Aborted owners expire after the status lease; an operator may then requeue.
+        UpgraderFactory::status()->failAborted($this->requestId, (int) getmypid(),
+            'The update worker stopped unexpectedly. Check storage/logs and run recovery if an upgrade journal remains.');
     }
 }
