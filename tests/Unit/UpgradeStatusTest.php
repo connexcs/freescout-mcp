@@ -46,6 +46,14 @@ final class UpgradeStatusTest extends TestCase
         self::assertFalse($this->status->tryQueue('Bob', 1003 + UpgradeStatus::STALE_AFTER_SECONDS));
     }
 
+    public function testPersistenceFailureRejectsQueueing(): void
+    {
+        mkdir($this->dir.'/occupied');
+        $status = new \Modules\McpServer\Upgrade\UpgradeStatus($this->dir.'/occupied');
+        $this->expectException(\Modules\McpServer\Upgrade\UpgradeException::class);
+        $status->tryQueue('Ann');
+    }
+
     public function testSuccessAndFailureEndTheBusyState(): void
     {
         $this->status->tryQueue('Ann', 1000);

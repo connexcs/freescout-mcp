@@ -184,7 +184,21 @@ final class UpgraderTest extends TestCase
 
         self::assertSame('1.1.0', $this->installedVersionOnDisk());
         self::assertFileExists($this->module.'/old-marker.txt');
-        self::assertFileDoesNotExist($this->root.'/storage/framework/mcpserver-upgrade.lock');
+        self::assertFalse(UpgradeLock::isSwapping($this->root.'/storage/framework/mcpserver-upgrade.lock'));
+    }
+
+    public function testPostSwapLoggerFailureRestoresTheOldDirectory(): void
+    {
+        try {
+            $this->upgrader()->upgrade($this->release, function (string $line): void {
+                if (str_starts_with($line, 'Swapped Modules/')) { throw new \RuntimeException('logger failed'); }
+            });
+            self::fail('Expected logger failure.');
+        } catch (UpgradeException $exception) {
+            self::assertStringContainsString('Rolled back', $exception->getMessage());
+        }
+        self::assertSame('1.1.0', $this->installedVersionOnDisk());
+        self::assertFileExists($this->module.'/old-marker.txt');
     }
 
     public function testCacheClearFailureAlsoRollsBack(): void
