@@ -23,6 +23,7 @@ final class Upgrader
     private $php;
     private $keepBackups;
     private $activeLock;
+    private $trafficLock;
 
     public function __construct(
         ReleaseSource $releases,
@@ -122,11 +123,13 @@ final class Upgrader
             // Probe the real host/filesystem before recording intent or touching live files.
             mkdir($jobDir.'/probe-a'); mkdir($jobDir.'/probe-b');
             DirectoryExchange::swap($jobDir.'/probe-a', $jobDir.'/probe-b', $this->activeLock);
+            $lock->acquireTrafficWrite(); $this->trafficLock = $lock->trafficHandle();
+            if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle($this->activeLock, $this->trafficLock); }
             $state = ['module' => $this->moduleDir, 'staged' => $staged, 'backup' => $backup, 'from' => $installed, 'to' => $release->version, 'phase' => 'prepared'];
             $this->writeJournal($state);
             $lock->setPhase('swap');
             try {
-                DirectoryExchange::swap($this->moduleDir, $staged, $this->activeLock);
+                DirectoryExchange::swap($this->moduleDir, $staged, $this->activeLock, $this->trafficLock);
                 $log('Swapped Modules/McpServer to '.$release->version.'.');
                 $state['phase'] = 'migration_pending'; $this->writeJournal($state);
                 $this->artisan(['migrate', '--force'], 300);
@@ -145,6 +148,9 @@ final class Upgrader
                 if ('migrated' === $state['phase']) {
                     throw new UpgradeException('Migrations completed; new code retained. Run --recover to finish cache clearing and archival. '.$e->getMessage(), 0, $e);
                 }
+                if ('migration_pending' === $state['phase']) {
+                    throw new UpgradeException('Migration may have partially changed the database. Journal retained; verify stopped children and database compatibility before --recover --confirm-children-stopped. '.$e->getMessage(), 0, $e);
+                }
                 $this->recoverInterruptedSwap(true);
                 try { $this->artisan(['freescout:clear-cache'], 120); } catch (\Throwable $ignored) {}
                 throw new UpgradeException('Upgrade failed ('.get_class($e).'): '.$e->getMessage().' Rolled back to '.$installed.'. The database was not rolled back.', 0, $e);
@@ -156,7 +162,7 @@ final class Upgrader
             return ['from' => $installed, 'to' => $release->version, 'backup' => $backup];
         } finally {
             $lock->release(!$retainChildLock);
-            $this->activeLock = null;
+            $this->activeLock = null; $this->trafficLock = null;
             if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle(null); }
             if (!$preserveWork && !is_file($this->lockPath.'.journal')) { $this->removeTree($jobDir, $this->workDir); }
         }
@@ -171,10 +177,12 @@ final class Upgrader
         $this->activeLock = $lock->handle();
         if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle($this->activeLock); }
         try {
+            $lock->acquireTrafficWrite(); $this->trafficLock = $lock->trafficHandle();
+            if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle($this->activeLock, $this->trafficLock); }
             $this->recoverInterruptedSwap($confirmedChildrenStopped);
             $this->artisan(['freescout:clear-cache'], 120);
         } finally {
-            $lock->release(); $this->activeLock = null;
+            $lock->release(); $this->activeLock = null; $this->trafficLock = null;
             if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle(null); }
         }
     }
@@ -262,7 +270,7 @@ final class Upgrader
         $liveVersion = $this->installedVersion();
         $manifest = json_decode((string) file_get_contents($staged.'/module.json'), true);
         if ($liveVersion === $state['to'] && ($manifest['version'] ?? '') === $state['from']) {
-            DirectoryExchange::swap($this->moduleDir, $staged, $this->activeLock);
+            DirectoryExchange::swap($this->moduleDir, $staged, $this->activeLock, $this->trafficLock);
         } elseif ($liveVersion !== $state['from'] || ($manifest['version'] ?? '') !== $state['to']) {
             throw new UpgradeException('Recovery versions do not match; operator recovery is required.');
         }

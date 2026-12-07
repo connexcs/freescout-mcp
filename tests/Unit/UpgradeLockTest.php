@@ -55,6 +55,23 @@ final class UpgradeLockTest extends TestCase
         $next = new UpgradeLock($path); $next->acquire(); $next->release();
     }
 
+    public function testTrafficReadersAreAllowedDuringPrepareAndRejectedDuringWriteOrRecovery(): void
+    {
+        $path = $this->dir.'/lock'; $lock = new UpgradeLock($path); $lock->acquire();
+        $check = function () use ($path): string {
+            $code = 'require $argv[1]; echo \Modules\McpServer\Upgrade\UpgradeLock::acquireRequest($argv[2]) ? "yes" : "no";';
+            $process = proc_open([PHP_BINARY, '-r', $code, dirname(__DIR__, 2).'/vendor/autoload.php', $path], [1 => ['pipe', 'w']], $pipes);
+            $result = stream_get_contents($pipes[1]); fclose($pipes[1]);
+            self::assertSame(0, proc_close($process)); return $result;
+        };
+        self::assertSame('yes', $check(), 'downloads do not block requests');
+        $lock->acquireTrafficWrite();
+        self::assertSame('no', $check(), 'critical update rejects new readers');
+        file_put_contents($path.'.journal', '{}'); $lock->release();
+        self::assertSame('no', $check(), 'interrupted journal remains fail closed');
+        unlink($path.'.journal'); self::assertSame('yes', $check());
+    }
+
     public function testIsSwappingOnlyInTheSwapPhaseWhileHeld(): void
     {
         $path = $this->dir.'/lock';

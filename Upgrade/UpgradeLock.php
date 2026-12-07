@@ -13,6 +13,8 @@ final class UpgradeLock
 
     private $path;
     private $handle;
+    private $trafficHandle;
+    private static $requestHandle;
 
     public function __construct(string $path)
     {
@@ -44,6 +46,34 @@ final class UpgradeLock
         $this->setPhase('prepare');
     }
 
+    /** Hold through the complete HTTP request, including provider bootstrap. */
+    public static function acquireRequest(string $path): bool
+    {
+        if (is_resource(self::$requestHandle)) { return true; }
+        $handle = @fopen($path.'.traffic', 'c+');
+        if ($handle === false) { return false; }
+        if (!flock($handle, LOCK_SH | LOCK_NB)) { fclose($handle); return false; }
+        if (is_file($path.'.journal')) { flock($handle, LOCK_UN); fclose($handle); return false; }
+        self::$requestHandle = $handle;
+        register_shutdown_function(function () {
+            if (is_resource(self::$requestHandle)) { flock(self::$requestHandle, LOCK_UN); fclose(self::$requestHandle); }
+            self::$requestHandle = null;
+        });
+        return true;
+    }
+
+    public function acquireTrafficWrite(): void
+    {
+        $handle = @fopen($this->path.'.traffic', 'c+');
+        if ($handle === false || !flock($handle, LOCK_EX)) {
+            if (is_resource($handle)) { fclose($handle); }
+            throw new UpgradeException('Cannot acquire the traffic drain lock.');
+        }
+        $this->trafficHandle = $handle;
+    }
+
+    public function trafficHandle() { return $this->trafficHandle; }
+
     public function setPhase(string $phase): void
     {
         if (!is_resource($this->handle)) {
@@ -67,6 +97,10 @@ final class UpgradeLock
             return;
         }
 
+        if (is_resource($this->trafficHandle)) {
+            if ($unlock) { flock($this->trafficHandle, LOCK_UN); }
+            fclose($this->trafficHandle); $this->trafficHandle = null;
+        }
         if ($unlock) {
             @unlink($this->path.'.phase');
             flock($this->handle, LOCK_UN);
