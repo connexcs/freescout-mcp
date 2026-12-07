@@ -134,9 +134,8 @@ final class Upgrader
                 }
                 throw new UpgradeException('Cannot move the new module into place; the old one was restored.');
             }
-            $log('Swapped Modules/McpServer to '.$release->version.' (previous version kept at '.$backup.').');
-
             try {
+                $log('Swapped Modules/McpServer to '.$release->version.' (previous version kept at '.$backup.').');
                 $this->artisan(['migrate', '--force'], 300);
                 $log('Migrations applied.');
                 $this->artisan(['freescout:clear-cache'], 120);
@@ -190,7 +189,6 @@ final class Upgrader
     /** @param callable(string): void $log */
     private function rollback(string $backup, string $jobDir, callable $log): void
     {
-        $log('Failure after the swap; restoring the previous module ...');
         @rename($this->moduleDir, $jobDir.'/failed');
         if (!@rename($backup, $this->moduleDir)) {
             throw new UpgradeException('ROLLBACK FAILED: restore '.$backup.' to '.$this->moduleDir.' by hand.');

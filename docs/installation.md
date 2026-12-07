@@ -99,3 +99,7 @@ Migrations preserve existing personal tokens, OAuth connections, idempotency row
 ## Uninstall
 
 Deactivate the module before removing its directory. Removing the code does not automatically delete MCP database tables. Retaining them permits later reinstallation without losing token metadata or audits; remove them only under an explicit data-retention decision and after a backup.
+
+Queued/running updates remain busy regardless of age. If a worker dies, an operator
+must confirm the job has been cancelled and no upgrade process holds the lock before
+resetting `storage/app/mcpserver/upgrade-status.json`. Do not reset a delayed live job.

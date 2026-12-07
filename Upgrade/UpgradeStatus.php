@@ -40,13 +40,12 @@ final class UpgradeStatus
         ];
     }
 
-    /** Queued or running, and not abandoned (a killed worker must not block updates forever). */
+    /** Pending work stays busy until explicitly completed or cancelled by an operator. */
     public function isBusy(?int $now = null): bool
     {
         $status = $this->read();
 
-        return in_array($status['state'], ['queued', 'running'], true)
-            && (($now ?? time()) - $status['since']) < self::STALE_AFTER_SECONDS;
+        return in_array($status['state'], ['queued', 'running'], true);
     }
 
     /** Atomically checks that nothing is in flight and records the request. */
@@ -112,14 +111,15 @@ final class UpgradeStatus
 
         $dir = dirname($this->path);
         if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
-            return;
+            throw new UpgradeException('Cannot create the upgrade status directory.');
         }
 
         $tmp = $this->path.'.'.bin2hex(random_bytes(4)).'.tmp';
-        if (@file_put_contents($tmp, json_encode($data)) !== false) {
-            @rename($tmp, $this->path);
+        $json = json_encode($data, JSON_THROW_ON_ERROR);
+        if (@file_put_contents($tmp, $json) !== strlen($json) || !@rename($tmp, $this->path)) {
+            @unlink($tmp);
+            throw new UpgradeException('Cannot persist the upgrade status.');
         }
-        @unlink($tmp);
     }
 
     /** @return resource|null */
