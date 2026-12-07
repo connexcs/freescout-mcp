@@ -27,4 +27,4 @@ The build script installs production dependencies into a clean staging directory
 
 ## Supported upgrade path
 
-Version 1.0.0 supports an in-place upgrade from the 0.2–0.6 development builds. Version 1.1.0 upgrades in place from 1.0.0 and adds no migrations (the bundled migrations are unchanged); the upgrade steps still apply. Apply every bundled migration and replace the complete module directory so obsolete dependencies cannot survive. See [Installation and upgrade](installation.md).
+Version 1.0.0 supports an in-place upgrade from the 0.2–0.6 development builds. Version 1.1.0 upgrades in place from 1.0.0 and includes the tag-creation lock migration; run the bundled migrations before enabling global tag creation. Apply every bundled migration and replace the complete module directory so obsolete dependencies cannot survive. See [Installation and upgrade](installation.md).
