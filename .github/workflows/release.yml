@@ -36,7 +36,7 @@ jobs:
       - name: Extract release notes from CHANGELOG.md
         run: |
           awk -v v="## ${VERSION} " 'index($0, v) == 1 { f = 1; next } /^## / { f = 0 } f' CHANGELOG.md > build/release-notes.md
-          if [ ! -s build/release-notes.md ]; then
+          if ! grep -q '[^[:space:]]' build/release-notes.md; then
             echo "No CHANGELOG.md section found for ${VERSION}." >&2
             exit 1
           fi

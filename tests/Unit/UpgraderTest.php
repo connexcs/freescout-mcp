@@ -137,7 +137,7 @@ final class UpgraderTest extends TestCase
         ], $this->runner->commands);
         self::assertSame([true, true], $duringRun, 'the endpoint must answer 503 while artisan runs on the swapped module');
 
-        self::assertFileDoesNotExist($lockPath, 'lock released');
+        self::assertFalse(UpgradeLock::isSwapping($lockPath), 'lock released');
         self::assertSame([], glob($this->root.'/storage/app/mcpserver/upgrade/*'), 'work directory cleaned');
         self::assertSame(['.', '..', 'McpServer'], scandir($this->root.'/Modules'), 'no stray directory in Modules/');
     }
@@ -158,7 +158,7 @@ final class UpgraderTest extends TestCase
         self::assertFileExists($this->module.'/old-marker.txt');
         self::assertFileDoesNotExist($this->module.'/new-marker.txt');
         self::assertSame(['.', '..', 'McpServer'], scandir($this->root.'/Modules'));
-        self::assertFileDoesNotExist($this->root.'/storage/framework/mcpserver-upgrade.lock');
+        self::assertFalse(UpgradeLock::isSwapping($this->root.'/storage/framework/mcpserver-upgrade.lock'));
         self::assertSame([], glob($this->root.'/storage/app/mcpserver/upgrade/*'));
         self::assertSame([], glob($this->root.'/storage/app/mcpserver/backups/*'), 'the restored backup is no longer a backup');
 
@@ -215,7 +215,7 @@ final class UpgraderTest extends TestCase
         self::assertSame('1.1.0', $this->installedVersionOnDisk());
         self::assertFileExists($this->module.'/old-marker.txt');
         self::assertSame([], $this->runner->commands);
-        self::assertFileDoesNotExist($this->root.'/storage/framework/mcpserver-upgrade.lock');
+        self::assertFalse(UpgradeLock::isSwapping($this->root.'/storage/framework/mcpserver-upgrade.lock'));
         self::assertSame([], glob($this->root.'/storage/app/mcpserver/upgrade/*'));
     }
 

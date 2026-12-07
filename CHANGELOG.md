@@ -20,6 +20,9 @@
 
 ### Added
 
+- Tag edits support incremental add/remove, case-insensitive normalization, and
+  optional administrator-only global creation with transactional catalogue locking.
+
 - Unsent draft replies support safe Markdown and explicit TO/CC/BCC overrides.
   Omitted recipients inherit the existing exchange; empty CC/BCC lists clear them.
 - Ticket search: UTC date boundaries, explicit assignee/state filters, and numbered

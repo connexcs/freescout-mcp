@@ -53,6 +53,65 @@ Published replies and newly created conversations follow FreeScout's normal conv
 
 Bearer tokens, message bodies, note text, email addresses, tag contents, and unnecessary customer data are not logged. Audit retention is operator-managed; deleting old audit and completed idempotency rows does not affect FreeScout tickets.
 
+### Incremental tag editing and creation
+
+`freescout_set_ticket_tags` retains its default `action: "replace"`; `tags: []`
+explicitly clears all assignments. `action: "add"` or `"remove"` requires 1–50 names
+and preserves unrelated assignments. Names are trimmed and deduplicated case-insensitively.
+Removing an absent or inaccessible name is a no-op; adding/replacing an unknown or
+inaccessible name fails without exposing the global tag catalogue. Use existing
+`freescout_get_ticket_tags` and `freescout_search_tags` for permission-scoped reads;
+responses never include global usage counters.
+
+New global names require all of: `create_missing: true`, an authenticated FreeScout
+administrator, and `MCP_SERVER_TAG_CREATION_ENABLED=true` (default false), in addition
+to the usual write-tool controls and `mcp:write` scope. Conversation update permission
+alone cannot create global tags. No creation flag is needed to edit visible existing
+tags. Creation is supported on the existing compatible Tags schema (name and ID,
+optional counter and timestamps, with defaults for any module-specific columns).
+
+Run the module migrations before enabling creation. On MySQL/MariaDB and PostgreSQL,
+tag edits lock the target conversation before reading assignments; concurrent MCP
+add/remove calls on that ticket read the preceding committed set rather than
+overwriting it. Creation first locks a migration-seeded singleton row before any
+conversation reads establish a database snapshot; this serializes MCP-created names
+across tickets. The transaction-entry requirements below protect these guarantees.
+Retries reuse a completed idempotency response; all writes roll back together on failure.
+SQLite does not support these row locks: competing writers may fail with `SQLITE_BUSY`
+and require a client retry with the same idempotency key. Blocking serialization is
+not guaranteed on SQLite; its integration coverage uses isolated fixtures. Other
+integrations that edit tags must use compatible locking/uniqueness rules to coordinate
+with MCP writers.
+Audits contain the action, creation flag and count, never tag names.
+
+Examples: `{"ticket_id":7,"action":"add","tags":["priority"],"idempotency_key":"tag-add-0001"}`;
+`{"ticket_id":7,"action":"remove","tags":["priority"],"idempotency_key":"tag-remove-0001"}`.
+Design reference: [Very Good Plugins tag edits](https://github.com/verygoodplugins/mcp-freescout/blob/63f3226efe286841112e6d3a44e7875127178359/src/freescout-api.ts).
+Native locked edits avoid the reference REST read/replace race.
+
+Concurrent database regression check (empty disposable MariaDB/MySQL database only):
+
+```sh
+APP_ENV=testing DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 \
+DB_DATABASE=mcpserver_tag_concurrency_test DB_USERNAME=test DB_PASSWORD=local-test \
+php scripts/freescout-tag-concurrency.php /path/to/freescout
+```
+
+The script synchronizes two independent PHP/database connections at their actual
+SELECT FOR UPDATE attempts, verifies parent-held locks block acquisition, races
+conflicting replacements and checks that one complete set wins, then races case variants of one new global name across different tickets. It verifies
+blocked row-lock acquisition, preserved assignments, a single tag, and correct counters.
+It refuses a nonempty database; use a fresh database for each run.
+
+Removal resolves names only against the target ticket’s assigned tags, so absent removals
+remain harmless regardless of global catalogue size. Add/replace name lookups first use the native name index. If database collation does not
+resolve a Unicode case variant (or the name is absent), the fallback inspects at most
+`MCP_SERVER_TAG_LOOKUP_SCAN_LIMIT` rows (default 2,000; clamped to 200–10,000).
+An unresolved lookup that reaches this bound is rejected without writes, rather than
+assuming a name is absent and creating a duplicate. Exact existing names still work
+beyond the fallback bound. Administrators of large catalogues can increase the limit
+within the stated maximum; lookup work under locks remains bounded.
+
 ### Draft formatting and recipients
 
 `freescout_create_draft_reply` accepts `body_format: "plain"` (default) or
@@ -78,3 +137,34 @@ audits contain counts/format/lengths, never body text or addresses.
 
 Design reference: [Very Good Plugins draft recipients](https://github.com/verygoodplugins/mcp-freescout/blob/63f3226efe286841112e6d3a44e7875127178359/src/draft-recipients.ts).
 This implementation uses the native editor and an independent CommonMark renderer.
+
+PostgreSQL tag mutations explicitly select `READ COMMITTED` at the start of the
+executor-owned transaction, before reading the idempotency table. Each statement
+after a waited-for mutex therefore sees the preceding creator's committed tag.
+Caller-owned transactions at another isolation level are rejected instead of changing
+an existing snapshot or risking duplicate case variants. The repository also checks
+this requirement for direct callers. This policy applies to all tag actions, including
+conflicting replacements. The PostgreSQL concurrency job starts workers with a
+`REPEATABLE READ` session default, uses the real idempotency executor and audit tables,
+checks the effective isolation at each lock attempt, and verifies replayed retries.
+
+MySQL/MariaDB tag edits require a fresh module-owned transaction. Both public tools
+and direct repository calls reject caller-owned transactions, since an earlier
+`REPEATABLE READ` snapshot would survive row-lock acquisition. The executor grants
+one repository entry into its fresh transaction; that permission is consumed before
+reads and hooks, and cleared on completion or failure. Other mutation tools retain
+their existing transaction behavior. Tag-name keys use full Unicode case folding,
+including Greek sigma variants and multi-character folds such as `ß` to `ss`.
+
+If a legacy catalogue contains several tags with the same folded name, add reuses
+an assigned equivalent instead of attaching another global row. Replace retains
+the lowest-ID assigned equivalent for each requested name; remove detaches every
+assigned equivalent. No global rows are renamed or deleted.
+
+For unassigned names, lookup prefers a visible equivalent. Hidden equivalents are
+remembered as existing names and cannot authorize duplicate creation. The bounded
+scan may reject a lookup before finding a visible equivalent beyond its limit.
+Denial/error audit writes remain best effort: when invoked inside a caller-owned
+transaction, its later rollback can also roll back that audit. Successful mutations
+and their audits remain atomic; public MCP requests normally enter without an
+ambient caller transaction.

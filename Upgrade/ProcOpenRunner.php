@@ -47,7 +47,7 @@ final class ProcOpenRunner implements ProcessRunner
                 // Hosts commonly list proc_terminate in disable_functions; then the
                 // process cannot be stopped and is abandoned instead.
                 if (function_exists('proc_terminate')) {
-                    proc_terminate($process, 9);
+                    $abandoned = !proc_terminate($process, 9);
                 } else {
                     $abandoned = true;
                 }
@@ -68,7 +68,7 @@ final class ProcOpenRunner implements ProcessRunner
         }
 
         if ($timedOut) {
-            $output .= "\n[timed out after ".$timeoutSeconds.'s'.($abandoned ? '; proc_terminate is disabled, so the process was left running' : '').']';
+            $output .= "\n[timed out after ".$timeoutSeconds.'s'.($abandoned ? '; process termination was unavailable or failed, so the process was left running' : '').']';
         }
 
         return [$exitCode, $output];

@@ -88,10 +88,12 @@ final class MutationToolCatalogue
         ], true);
 
         if ($this->tools->tagsAvailable()) {
-            $this->add($builder, 'freescout_set_ticket_tags', 'Set ticket tags', 'Replace the complete tag set on an accessible ticket using existing tag names only. Unknown names are rejected.', [$this->tools, 'setTicketTags'], [
+            $this->add($builder, 'freescout_set_ticket_tags', 'Set ticket tags', 'Edit tags on an accessible ticket: replace (default), add, or remove. Global creation requires explicit opt-in and administrator authorization.', [$this->tools, 'setTicketTags'], [
                 'type' => 'object', 'properties' => [
                     'ticket_id' => ['type' => 'integer', 'minimum' => 1],
                     'tags' => ['type' => 'array', 'maxItems' => 50, 'items' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 191]],
+                    'action' => ['type' => 'string', 'enum' => ['add', 'remove', 'replace'], 'default' => 'replace'],
+                    'create_missing' => ['type' => 'boolean', 'default' => false, 'description' => 'Allow new global tags; administrators only and requires MCP_SERVER_TAG_CREATION_ENABLED.'],
                     'idempotency_key' => $idempotency,
                 ], 'required' => ['ticket_id', 'tags', 'idempotency_key'], 'additionalProperties' => false,
             ], true);
