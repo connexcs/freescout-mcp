@@ -305,6 +305,12 @@ try {
     $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Secret-only'], 'action' => 'add', 'idempotency_key' => 'tag-integration-003']);
     throw new \RuntimeException('Invisible global tag was assignable.');
 } catch (\Mcp\Exception\ToolCallException $expected) {}
+$maskedHidden = \DB::table('tags')->insertGetId(['name' => 'Masked Straße', 'counter' => 1]);
+$maskedVisible = \DB::table('tags')->insertGetId(['name' => 'MASKED STRASSE', 'counter' => 1]);
+\DB::table('conversation_tag')->insert([['conversation_id' => $ticketB, 'tag_id' => $maskedHidden], ['conversation_id' => $ticketLimited, 'tag_id' => $maskedVisible]]);
+$unmasked = $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['masked strasse'], 'action' => 'add', 'idempotency_key' => 'legacy-visible-001']);
+$unmaskedIds = array_column($unmasked['tags'], 'id');
+if (!in_array($maskedVisible, $unmaskedIds, true) || in_array($maskedHidden, $unmaskedIds, true)) { throw new \RuntimeException('Hidden legacy equivalent masked or replaced a visible tag.'); }
 config(['mcpserver.tag_creation_enabled' => true]);
 try {
     $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['New global'], 'create_missing' => true, 'idempotency_key' => 'tag-integration-004']);

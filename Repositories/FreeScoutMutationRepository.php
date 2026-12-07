@@ -416,11 +416,19 @@ final class FreeScoutMutationRepository implements MutationRepository
     {
         $wanted = [];
         foreach ($names as $name) { $wanted[\Modules\McpServer\Support\TagEdit::key($name)] = true; }
-        $found = [];
+        $found = []; $visibility = [];
+        $match = function ($row) use (&$wanted, &$found, &$visibility) {
+            $key = \Modules\McpServer\Support\TagEdit::key((string) $row->name);
+            if (!isset($wanted[$key])) { return; }
+            // Remember hidden rows so they can never be mistaken for absent names.
+            $found[$key] = $found[$key] ?? $row;
+            $id = (int) $row->id;
+            if (!array_key_exists($id, $visibility)) { $visibility[$id] = $this->tagVisibleToUser($id); }
+            if ($visibility[$id]) { $found[$key] = $row; unset($wanted[$key]); }
+        };
         // The native name index resolves exact names and case variants on common CI collations.
         foreach (\DB::table('tags')->whereIn('name', $names)->orderBy('id')->limit(count($names))->get(['id', 'name']) as $row) {
-            $key = \Modules\McpServer\Support\TagEdit::key((string) $row->name);
-            if (isset($wanted[$key])) { $found[$key] = $row; unset($wanted[$key]); }
+            $match($row);
         }
         $after = 0; $scanned = 0;
         $maximum = max(200, min(10000, (int) config('mcpserver.tag_lookup_scan_limit', 2000)));
@@ -429,8 +437,7 @@ final class FreeScoutMutationRepository implements MutationRepository
             $rows = \DB::table('tags')->where('id', '>', $after)->orderBy('id')->limit($size)->get(['id', 'name']);
             $scanned += count($rows);
             foreach ($rows as $row) {
-                $key = \Modules\McpServer\Support\TagEdit::key((string) $row->name);
-                if (isset($wanted[$key])) { $found[$key] = $row; unset($wanted[$key]); }
+                $match($row);
                 $after = (int) $row->id;
             }
             if (count($rows) < $size) { break; }

@@ -160,3 +160,11 @@ If a legacy catalogue contains several tags with the same folded name, add reuse
 an assigned equivalent instead of attaching another global row. Replace retains
 the lowest-ID assigned equivalent for each requested name; remove detaches every
 assigned equivalent. No global rows are renamed or deleted.
+
+For unassigned names, lookup prefers a visible equivalent. Hidden equivalents are
+remembered as existing names and cannot authorize duplicate creation. The bounded
+scan may reject a lookup before finding a visible equivalent beyond its limit.
+Denial/error audit writes remain best effort: when invoked inside a caller-owned
+transaction, its later rollback can also roll back that audit. Successful mutations
+and their audits remain atomic; public MCP requests normally enter without an
+ambient caller transaction.
