@@ -208,6 +208,7 @@ if ($draft['sent'] || \App\Thread::STATE_DRAFT !== (int) \DB::table('threads')->
 }
 // Draft recipient defaults follow the established outbound exchange; no send path runs.
 $outboundId = \DB::table('threads')->insertGetId(['conversation_id' => $ticketA, 'type' => \App\Thread::TYPE_MESSAGE, 'state' => \App\Thread::STATE_PUBLISHED, 'body' => 'Prior reply', 'to' => json_encode(['established@example.test']), 'cc' => json_encode(['prior-copy@example.test']), 'bcc' => json_encode(['prior-blind@example.test'])]);
+\DB::table('threads')->insert(['conversation_id' => $ticketA, 'type' => \App\Thread::TYPE_MESSAGE, 'source_via' => \App\Thread::PERSON_CUSTOMER, 'state' => \App\Thread::STATE_PUBLISHED, 'body' => 'Inbound reply', 'to' => json_encode(['support-mailbox@example.test'])]);
 $draftArguments = ['ticket_id' => $ticketA, 'body' => "**Bold**\n\n```\n<script>unsafe</script>\n```", 'body_format' => 'markdown', 'cc' => [], 'idempotency_key' => 'markdown-integration-01'];
 $formatted = $mutationTools->createDraftReply($draftArguments);
 $saved = \App\Thread::findOrFail($formatted['thread_id']);

@@ -84,7 +84,8 @@ final class FreeScoutMutationRepository implements MutationRepository
         $conversation = $this->authorizedConversation($ticketId);
         $user = $this->user();
         $outbound = Thread::where('conversation_id', $ticketId)->where('state', Thread::STATE_PUBLISHED)
-            ->where('type', Thread::TYPE_MESSAGE)->whereNotNull('to')->where('to', '!=', '[]')->where('to', '!=', '')
+            ->where('type', Thread::TYPE_MESSAGE)->where('source_via', Thread::PERSON_USER)
+            ->whereNotNull('to')->where('to', '!=', '[]')->where('to', '!=', '')
             ->orderBy('id', 'desc')->first();
         $recipients = \Modules\McpServer\Support\DraftRecipients::resolve($to, $cc, $bcc, [
             'to' => $outbound ? $outbound->getToArray() : (trim((string) $conversation->customer_email) !== '' ? [$conversation->customer_email] : []),
