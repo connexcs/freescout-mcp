@@ -18,6 +18,7 @@ $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 // FreeScout's pinned Laravel 5.5 dependencies emit PHP 8.4 deprecations that
 // its error handler otherwise promotes to exceptions in this test fixture.
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED);
+set_exception_handler(function ($exception) { fwrite(STDERR, get_class($exception).': '.$exception->getMessage()."\n"); exit(1); });
 
 if (!$app->environment('testing') || 'sqlite' !== config('database.default') || ':memory:' !== config('database.connections.sqlite.database')) {
     fwrite(STDERR, "Refusing to run unless an in-memory SQLite testing database is configured.\n");
@@ -96,6 +97,10 @@ $schema->create('mcpserver_audit_logs', function ($table) {
     $table->string('tool'); $table->string('target_type'); $table->integer('target_id')->nullable(); $table->string('outcome');
     $table->string('idempotency_key')->nullable(); $table->text('argument_meta')->nullable(); $table->string('error_code')->nullable(); $table->timestamp('created_at')->nullable();
 });
+$schema->create('tags', function ($table) { $table->increments('id'); $table->string('name')->unique(); $table->integer('counter')->default(0); $table->timestamps(); });
+$schema->create('conversation_tag', function ($table) { $table->integer('conversation_id'); $table->integer('tag_id'); $table->unique(['conversation_id', 'tag_id']); });
+require dirname(__DIR__).'/Database/Migrations/2026_12_07_000000_create_mcpserver_tag_locks_table.php';
+(new \CreateMcpserverTagLocksTable())->up();
 $schema->create('mcpserver_idempotency', function ($table) {
     $table->bigIncrements('id'); $table->integer('token_id'); $table->string('tool'); $table->string('idempotency_key');
     $table->string('request_hash'); $table->text('response_json')->nullable(); $table->timestamp('completed_at')->nullable(); $table->timestamps();
@@ -280,6 +285,107 @@ try {
         throw new \RuntimeException('Failed mutation was not rolled back.');
     }
 }
+// Exercise tag edits through the real executor, authorization, and transaction boundaries.
+$visibleTag = \DB::table('tags')->insertGetId(['name' => 'TAG-AUDIT-PRIVATE', 'counter' => 1]);
+$secondTag = \DB::table('tags')->insertGetId(['name' => 'Second', 'counter' => 1]);
+$secretTag = \DB::table('tags')->insertGetId(['name' => 'Secret-only', 'counter' => 1]);
+\DB::table('conversation_tag')->insert([['conversation_id' => $ticketA, 'tag_id' => $visibleTag], ['conversation_id' => $ticketLimited, 'tag_id' => $secondTag], ['conversation_id' => $ticketB, 'tag_id' => $secretTag]]);
+\DB::listen(function ($query) {
+    if (str_contains($query->sql, 'select "tag_id" from "conversation_tag"') && 0 === \DB::transactionLevel()) {
+        throw new \RuntimeException('Tag assignments read outside a transaction.');
+    }
+});
+$tagArguments = ['ticket_id' => $ticketA, 'tags' => ['second', 'SECOND'], 'action' => 'add', 'idempotency_key' => 'tag-integration-001'];
+$added = $mutationTools->setTicketTags($tagArguments);
+$repeated = $mutationTools->setTicketTags($tagArguments);
+if (2 !== count($added['tags']) || !$repeated['replayed'] || 2 !== \DB::table('tags')->where('id', $secondTag)->value('counter')) { throw new \RuntimeException('Incremental tag add or retry failed.'); }
+$removed = $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['SECOND', 'absent'], 'action' => 'remove', 'idempotency_key' => 'tag-integration-002']);
+if ([$visibleTag] !== array_column($removed['tags'], 'id')) { throw new \RuntimeException('Remove overwrote unrelated tags.'); }
+try {
+    $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Secret-only'], 'action' => 'add', 'idempotency_key' => 'tag-integration-003']);
+    throw new \RuntimeException('Invisible global tag was assignable.');
+} catch (\Mcp\Exception\ToolCallException $expected) {}
+$maskedHidden = \DB::table('tags')->insertGetId(['name' => 'Masked Straße', 'counter' => 1]);
+$maskedVisible = \DB::table('tags')->insertGetId(['name' => 'MASKED STRASSE', 'counter' => 1]);
+\DB::table('conversation_tag')->insert([['conversation_id' => $ticketB, 'tag_id' => $maskedHidden], ['conversation_id' => $ticketLimited, 'tag_id' => $maskedVisible]]);
+$unmasked = $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['masked strasse'], 'action' => 'add', 'idempotency_key' => 'legacy-visible-001']);
+$unmaskedIds = array_column($unmasked['tags'], 'id');
+if (!in_array($maskedVisible, $unmaskedIds, true) || in_array($maskedHidden, $unmaskedIds, true)) { throw new \RuntimeException('Hidden legacy equivalent masked or replaced a visible tag.'); }
+// Many hidden legacy equivalents must use batched permission queries.
+$batchTagIds = [];
+for ($variant = 0; $variant < 400; ++$variant) {
+    $name = 'batchcase';
+    for ($letter = 0; $letter < strlen($name); ++$letter) {
+        if ($variant & (1 << $letter)) { $name[$letter] = strtoupper($name[$letter]); }
+    }
+    $batchTagIds[] = \DB::table('tags')->insertGetId(['name' => $name, 'counter' => 0]);
+}
+$batchVisible = $batchTagIds[399];
+\DB::table('conversation_tag')->insert(['conversation_id' => $ticketLimited, 'tag_id' => $batchVisible]);
+$visibilityQueries = 0; $countVisibilityQueries = true;
+\DB::listen(function ($query) use (&$visibilityQueries, &$countVisibilityQueries) {
+    if ($countVisibilityQueries && false !== stripos($query->sql, 'conversation_tag') && false !== stripos($query->sql, 'conversations')) { ++$visibilityQueries; }
+});
+$batchResult = $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['BATCHCASE'], 'action' => 'add', 'idempotency_key' => 'legacy-batch-001']);
+$countVisibilityQueries = false;
+if (!in_array($batchVisible, array_column($batchResult['tags'], 'id'), true) || $visibilityQueries > 10) { throw new \RuntimeException('Legacy visibility lookup was not batched or lost the visible equivalent.'); }
+\DB::table('conversation_tag')->whereIn('tag_id', $batchTagIds)->delete();
+\DB::table('tags')->whereIn('id', $batchTagIds)->delete();
+config(['mcpserver.tag_creation_enabled' => true]);
+try {
+    $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['New global'], 'create_missing' => true, 'idempotency_key' => 'tag-integration-004']);
+    throw new \RuntimeException('Conversation update permission created a global tag.');
+} catch (\Mcp\Exception\ToolCallException $expected) {}
+$setUser($admin);
+$orphanTag = \DB::table('tags')->insertGetId(['name' => 'Unlinked global']);
+try {
+    $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Unlinked global'], 'create_missing' => true, 'idempotency_key' => 'tag-integration-orphan']);
+    throw new \RuntimeException('Creation opt-in bypassed existing tag visibility.');
+} catch (\Mcp\Exception\ToolCallException $expected) {}
+$createdTag = $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['New global'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'tag-integration-005']);
+$mutationTools->setTicketTags(['ticket_id' => $ticketLimited, 'tags' => ['NEW GLOBAL'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'tag-integration-006']);
+if (1 !== \DB::table('tags')->whereRaw('LOWER(name) = ?', ['new global'])->count()) { throw new \RuntimeException('Case variations duplicated a global tag.'); }
+config(['mcpserver.tag_creation_enabled' => false]);
+try {
+    $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Disabled creation'], 'create_missing' => true, 'idempotency_key' => 'tag-integration-007']);
+    throw new \RuntimeException('Disabled tag creation was allowed.');
+} catch (\Mcp\Exception\ToolCallException $expected) {}
+$setUser($userA);
+$unicodeTag = \DB::table('tags')->insertGetId(['name' => 'Älpha', 'counter' => 1]);
+\DB::table('conversation_tag')->insert(['conversation_id' => $ticketA, 'tag_id' => $unicodeTag]);
+$unicodeEdit = $mutationTools->setTicketTags(['ticket_id' => $ticketLimited, 'tags' => ['älPHA'], 'action' => 'add', 'idempotency_key' => 'unicode-tag-001']);
+if (!in_array($unicodeTag, array_column($unicodeEdit['tags'], 'id'), true)) { throw new \RuntimeException('Unicode case variant did not resolve an existing tag.'); }
+$setUser($admin); config(['mcpserver.tag_creation_enabled' => true]);
+$mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Ömega'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'unicode-tag-002']);
+$mutationTools->setTicketTags(['ticket_id' => $ticketLimited, 'tags' => ['öMEGA'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'unicode-tag-003']);
+if (1 !== \DB::table('tags')->whereIn('name', ['Ömega', 'öMEGA'])->count()) { throw new \RuntimeException('Unicode creation duplicated a tag.'); }
+$mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Σ', 'ς'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'unicode-fold-001']);
+$mutationTools->setTicketTags(['ticket_id' => $ticketLimited, 'tags' => ['σ'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'unicode-fold-002']);
+if (1 !== \DB::table('tags')->whereIn('name', ['Σ', 'ς', 'σ'])->count()) { throw new \RuntimeException('Unicode full case folding duplicated a tag.'); }
+// Legacy case-sensitive catalogues may already contain equivalent global rows.
+$legacyLower = \DB::table('tags')->insertGetId(['name' => 'Legacy Straße', 'counter' => 0]);
+$legacyUpper = \DB::table('tags')->insertGetId(['name' => 'LEGACY STRASSE', 'counter' => 1]);
+\DB::table('conversation_tag')->insert(['conversation_id' => $ticketA, 'tag_id' => $legacyUpper]);
+$mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['legacy strasse'], 'action' => 'add', 'idempotency_key' => 'legacy-fold-001']);
+if (\DB::table('conversation_tag')->where('conversation_id', $ticketA)->where('tag_id', $legacyLower)->exists()) { throw new \RuntimeException('Add attached a global equivalent instead of reusing the assigned variant.'); }
+\DB::table('conversation_tag')->insert(['conversation_id' => $ticketA, 'tag_id' => $legacyLower]);
+\DB::table('tags')->where('id', $legacyLower)->update(['counter' => 1]);
+$legacyReplacement = $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['LEGACY STRASSE'], 'action' => 'replace', 'idempotency_key' => 'legacy-fold-003']);
+if ([$legacyLower] !== array_column($legacyReplacement['tags'], 'id')) { throw new \RuntimeException('Replace did not retain the lowest-ID assigned equivalent.'); }
+\DB::table('conversation_tag')->insert(['conversation_id' => $ticketA, 'tag_id' => $legacyUpper]);
+\DB::table('tags')->where('id', $legacyUpper)->update(['counter' => 1]);
+$mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['legacy strasse'], 'action' => 'remove', 'idempotency_key' => 'legacy-fold-002']);
+if (\DB::table('conversation_tag')->where('conversation_id', $ticketA)->whereIn('tag_id', [$legacyLower, $legacyUpper])->exists()) { throw new \RuntimeException('Removal left an assigned case-fold equivalent behind.'); }
+if (0 !== (int) \DB::table('tags')->whereIn('id', [$legacyLower, $legacyUpper])->sum('counter')) { throw new \RuntimeException('Legacy equivalent removal left incorrect counters.'); }
+$setUser($userA);
+$cleared = $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => [], 'idempotency_key' => 'tag-integration-008']);
+if ([] !== $cleared['tags']) { throw new \RuntimeException('Empty replacement did not clear tags.'); }
+foreach ($readTools->searchTags([])['items'] as $tag) {
+    if (isset($tag['counter']) || $tag['id'] === $secretTag) { throw new \RuntimeException('Tag read disclosed global data.'); }
+}
+foreach (['tag-integration-004', 'tag-integration-007'] as $key) {
+    if (1 !== \DB::table('mcpserver_audit_logs')->where('idempotency_key', $key)->count()) { throw new \RuntimeException('Tag creation denial produced duplicate audit outcomes.'); }
+}
 $audits = \DB::table('mcpserver_audit_logs')->get();
 if (!$audits->contains('outcome', 'succeeded') || !$audits->contains('outcome', 'replayed') || !$audits->contains('outcome', 'denied') || !$audits->contains('outcome', 'validation_failed')) {
     throw new \RuntimeException('Mutation audit outcomes are incomplete.');
@@ -288,7 +394,7 @@ if (!$audits->contains('error_code', 'insufficient_scope')) {
     throw new \RuntimeException('Scope denial was not audited.');
 }
 $auditDump = json_encode($audits, JSON_THROW_ON_ERROR);
-foreach (['fsmcp_AUDIT-BEARER-TOKEN', 'AUDIT-NOTE-BODY', 'AUDIT-DRAFT-BODY', 'AUDIT-FORBIDDEN-BODY', 'SCOPE-DENIED-BODY', 'AUDIT-RECIPIENT@example.test'] as $sensitiveValue) {
+foreach (['fsmcp_AUDIT-BEARER-TOKEN', 'AUDIT-NOTE-BODY', 'AUDIT-DRAFT-BODY', 'AUDIT-FORBIDDEN-BODY', 'SCOPE-DENIED-BODY', 'AUDIT-RECIPIENT@example.test', 'TAG-AUDIT-PRIVATE'] as $sensitiveValue) {
     if (str_contains($auditDump, $sensitiveValue)) {
         throw new \RuntimeException('Audit log stored sensitive content: '.$sensitiveValue);
     }
@@ -312,6 +418,32 @@ if (null === $repository->ticket($ticketA) || null === $repository->ticket($tick
     throw new \RuntimeException('Administrator access matrix failed.');
 }
 
+$setUser($admin); config(['mcpserver.tag_lookup_scan_limit' => 200, 'mcpserver.tag_creation_enabled' => true]);
+for ($i = 0; $i < 201; ++$i) { \DB::table('tags')->insert(['name' => 'Bounded lookup '.$i]); }
+$beforeRemoval = \DB::table('conversation_tag')->where('conversation_id', $ticketA)->orderBy('tag_id')->get()->pluck('tag_id')->all();
+$mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Missing in a large catalogue'], 'action' => 'remove', 'idempotency_key' => 'bounded-tag-removal-01']);
+if ($beforeRemoval !== \DB::table('conversation_tag')->where('conversation_id', $ticketA)->orderBy('tag_id')->get()->pluck('tag_id')->all()) { throw new \RuntimeException('Absent removal changed assignments in a large catalogue.'); }
+try {
+    $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Never create from partial lookup'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'bounded-tag-lookup-01']);
+    throw new \RuntimeException('An incomplete tag lookup created a tag.');
+} catch (\Mcp\Exception\ToolCallException $exception) {
+    if (!str_contains($exception->getMessage(), 'safe scan limit')) { throw $exception; }
+}
+if (1 !== \DB::table('mcpserver_audit_logs')->where('idempotency_key', 'bounded-tag-lookup-01')->count()) { throw new \RuntimeException('Lookup limit produced duplicate audit outcomes.'); }
+if (\DB::table('tags')->where('name', 'Never create from partial lookup')->exists()) { throw new \RuntimeException('Partial lookup mutated tags.'); }
+// The indexed fast path must still resolve an exact name beyond the fallback scan bound.
+$tailTag = \DB::table('tags')->insertGetId(['name' => 'Exact tail tag']);
+\DB::table('conversation_tag')->insert(['conversation_id' => $ticketA, 'tag_id' => $tailTag]);
+$tailEdit = $mutationTools->setTicketTags(['ticket_id' => $ticketLimited, 'tags' => ['Exact tail tag'], 'action' => 'add', 'idempotency_key' => 'bounded-tag-lookup-02']);
+if (!in_array($tailTag, array_column($tailEdit['tags'], 'id'), true)) { throw new \RuntimeException('Indexed exact-name lookup scanned the catalogue.'); }
+\Schema::drop('mcpserver_tag_locks');
+try {
+    $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Missing migration'], 'create_missing' => true, 'idempotency_key' => 'tag-migration-audit-01']);
+    throw new \RuntimeException('Missing creation migration was accepted.');
+} catch (\Mcp\Exception\ToolCallException $exception) {
+    if ($exception->getMessage() !== \Modules\McpServer\Support\TagEdit::MIGRATION_REQUIRED) { throw $exception; }
+}
+if (1 !== \DB::table('mcpserver_audit_logs')->where('idempotency_key', 'tag-migration-audit-01')->count()) { throw new \RuntimeException('Migration error produced duplicate audit outcomes.'); }
 $setUser($limited);
 
 $provider = new \Modules\McpServer\Providers\McpServerServiceProvider($app);
