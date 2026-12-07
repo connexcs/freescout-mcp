@@ -26,7 +26,9 @@ final class UpdateController extends Controller
             return $this->error(__('The check failed (:error). Showing the last known result.', ['error' => $state['error']]));
         }
 
-        return $this->success(__('You have the latest version installed'), [
+        return $this->success($state['update_available']
+            ? __('A newer module version is available')
+            : __('You have the latest version installed'), [
             'new_version_available' => $state['update_available'],
         ]);
     }
