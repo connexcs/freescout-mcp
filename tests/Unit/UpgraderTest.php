@@ -136,7 +136,6 @@ final class UpgraderTest extends TestCase
         mkdir($root.'/target'); file_put_contents($root.'/target/keep', 'keep');
         symlink($root.'/target', $root.'/McpServer-link');
         $method = new \ReflectionMethod(Upgrader::class, 'removeTree');
-        $method->setAccessible(true);
         $method->invoke($this->upgrader(), $root.'/McpServer-link', $root);
         self::assertFalse(is_link($root.'/McpServer-link'));
         self::assertFileExists($root.'/target/keep');
