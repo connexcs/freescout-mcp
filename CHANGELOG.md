@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- `php artisan mcpserver:upgrade` checks the latest published GitHub Release and upgrades the module in place
+  (`--check` only reports; `--yes` skips the confirmation). It verifies the release checksum, refuses unsafe or
+  mismatched archives, keeps the previous module under `storage/app/mcpserver/backups`, runs `migrate` and
+  `freescout:clear-cache`, and restores the previous directory if either fails. The MCP endpoint answers 503 only
+  while the directory is being swapped. Available from the release that contains it; earlier versions are upgraded
+  by hand once.
+
 ## 1.1.0 — 2026-12-07
 
 ### Added

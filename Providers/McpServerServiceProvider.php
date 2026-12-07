@@ -6,6 +6,8 @@ use Illuminate\Support\ServiceProvider;
 use Modules\McpServer\Contracts\TokenRepository;
 use Modules\McpServer\Contracts\ReadRepository;
 use Modules\McpServer\Http\Middleware\AuthenticateMcpToken;
+use Modules\McpServer\Console\UpgradeCommand;
+use Modules\McpServer\Http\Middleware\RejectDuringUpgrade;
 use Modules\McpServer\Http\Middleware\ThrottleMcpRequests;
 use Modules\McpServer\Http\Middleware\ValidateMcpRequestTarget;
 use Modules\McpServer\Repositories\EloquentTokenRepository;
@@ -69,6 +71,7 @@ class McpServerServiceProvider extends ServiceProvider
         $this->app['router']->aliasMiddleware('mcpserver.auth', AuthenticateMcpToken::class);
         $this->app['router']->aliasMiddleware('mcpserver.throttle', ThrottleMcpRequests::class);
         $this->app['router']->aliasMiddleware('mcpserver.request_target', ValidateMcpRequestTarget::class);
+        $this->app['router']->aliasMiddleware('mcpserver.upgrade_guard', RejectDuringUpgrade::class);
     }
 
     public function boot()
@@ -79,6 +82,10 @@ class McpServerServiceProvider extends ServiceProvider
 
         $this->registerUserMenu();
         $this->registerSettings();
+
+        if ($this->app->runningInConsole()) {
+            $this->commands([UpgradeCommand::class]);
+        }
     }
 
     private function registerUserMenu(): void

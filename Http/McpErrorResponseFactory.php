@@ -51,6 +51,13 @@ final class McpErrorResponseFactory
         return $this->jsonRpc($request, 503, -32003, 'MCP Server is disabled');
     }
 
+    public function upgrading(Request $request, int $retryAfter): Response
+    {
+        return $this->jsonRpc($request, 503, -32003, 'MCP Server is being upgraded; retry shortly', [
+            'Retry-After' => (string) max(1, $retryAfter),
+        ]);
+    }
+
     /** @param array<string, string> $headers */
     private function jsonRpc(Request $request, int $status, int $code, string $message, array $headers = []): Response
     {

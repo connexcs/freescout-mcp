@@ -77,6 +77,19 @@ The module stores state only in FreeScout's database. It does not store configur
 7. Review the changelog and new configuration defaults.
 8. Re-enable the endpoint and perform the discovery check.
 
+### Upgrade with the command
+
+Once a release that includes `mcpserver:upgrade` is installed, later upgrades can be done from the FreeScout root as the account that owns the FreeScout files:
+
+```bash
+php artisan mcpserver:upgrade --check   # report installed and latest version only
+php artisan mcpserver:upgrade           # show release notes, ask, then upgrade
+```
+
+The command takes the latest non-draft, non-prerelease GitHub Release of `connexcs/freescout-mcp`, downloads `McpServer-<version>.zip` over HTTPS from GitHub only, verifies its published SHA-256 file, rejects archives with unsafe paths, links, a different module alias or a version that does not match the release, then swaps the directory, runs `php artisan migrate --force` and `php artisan freescout:clear-cache` in fresh processes, and restores the previous directory if either fails. The previous module is kept in `storage/app/mcpserver/backups` (the newest three). The database is not backed up or rolled back by the command: take a database backup first, as in the manual steps above.
+
+Requirements: the PHP `curl` and `zip` extensions, `proc_open` not listed in `disable_functions`, and write access to `Modules/`. The endpoint answers `503` with `Retry-After` only while the directory is being swapped. The checksum proves the download matches the published file; it does not protect against a compromised repository, so the trust anchor is the `connexcs/freescout-mcp` GitHub repository.
+
 Migrations preserve existing personal tokens, OAuth connections, idempotency rows, and audit rows. Never roll back only the database migrations while running newer module code. For a rollback, restore both the previous module directory and its matching database backup.
 
 ## Uninstall
