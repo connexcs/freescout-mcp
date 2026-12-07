@@ -27,6 +27,9 @@ final class UpdatePanel
         if (!$this->trafficGateReady) {
             return 'Drain and restart pre-gate HTTP workers, then configure MCP_SERVER_UPGRADE_TRAFFIC_GATE_READY before automated updates.';
         }
+        if ($this->checker->requiresRecovery()) {
+            return 'An interrupted update requires administrator recovery. Run php artisan mcpserver:upgrade --recover before retrying.';
+        }
         if ($this->status->isBusy($now)) {
             return 'An update is already queued or running.';
         }
@@ -54,6 +57,7 @@ final class UpdatePanel
         return array_merge($state, [
             'blocked_reason' => $blocked,
             'can_start' => $blocked === null,
+            'requires_recovery' => $this->checker->requiresRecovery(),
             'busy' => $this->status->isBusy($now),
             'status' => $this->status->read(),
         ]);

@@ -27,6 +27,9 @@ final class UpgradeService
         } else { $this->status->running(); }
 
         try {
+            if ($this->checker->requiresRecovery()) {
+                throw new UpgradeException('An interrupted upgrade requires administrator recovery with mcpserver:upgrade --recover before another update.');
+            }
             $state = $this->upgrader->check();
             if (!$state['update_available']) {
                 $this->status->succeeded($state['installed'], $state['installed'], 'Already up to date.');

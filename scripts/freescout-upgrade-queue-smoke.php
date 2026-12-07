@@ -21,6 +21,12 @@ if (!$app->environment('testing') || 'sqlite' !== config('database.default') || 
 config(['queue.default' => 'database', 'queue.connections.database' => [
     'driver' => 'database', 'table' => 'jobs', 'queue' => 'custom-module-updates', 'retry_after' => 1600,
 ]]);
+config(['mcpserver.upgrade_traffic_gate_ready' => true, 'queue.default' => 'background', 'queue.connections.background' => ['driver' => 'sync']]);
+$blocked = \Modules\McpServer\Upgrade\UpgraderFactory::panel()->startBlockedReason();
+if (!is_string($blocked) || false === strpos($blocked, 'queue driver is "sync"')) {
+    throw new \RuntimeException('A custom-named synchronous connection was not rejected.');
+}
+config(['queue.default' => 'database']);
 $app->make(\Illuminate\Contracts\Bus\Dispatcher::class)->dispatch(new \Modules\McpServer\Jobs\UpgradeModuleJob('queue-routing-test'));
 $queued = \DB::table('jobs')->first();
 if (!$queued || 'custom-module-updates' !== $queued->queue || 1 !== \DB::table('jobs')->count()) {

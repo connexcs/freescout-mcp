@@ -60,6 +60,18 @@ final class UpgradeServiceTest extends TestCase
         self::assertSame(2, count($this->h->runner->commands));
     }
 
+    public function testPendingRecoveryCannotBeReportedAsAlreadyUpToDate(): void
+    {
+        $this->h->publish('1.1.0');
+        $path = $this->h->root.'/storage/framework/mcpserver-upgrade.lock.journal';
+        mkdir(dirname($path), 0775, true); file_put_contents($path, '{}');
+        $this->h->service()->run();
+        self::assertSame('failed', $this->h->status()->read()['state']);
+        self::assertStringContainsString('--recover', $this->h->status()->read()['message']);
+        self::assertSame([], $this->h->runner->commands);
+        self::assertFileExists($path);
+    }
+
     public function testAnUpToDateModuleIsNotTouched(): void
     {
         $this->h->publish('1.1.0');

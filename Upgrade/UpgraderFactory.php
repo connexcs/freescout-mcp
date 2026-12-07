@@ -47,6 +47,8 @@ final class UpgraderFactory
 
     public static function panel(): UpdatePanel
     {
-        return new UpdatePanel(self::checker(), self::status(), (string) config('queue.default', 'sync'), (bool) config('mcpserver.upgrade_traffic_gate_ready', false));
+        $connection = (string) config('queue.default', '');
+        $driver = (string) config('queue.connections.'.$connection.'.driver', '');
+        return new UpdatePanel(self::checker(), self::status(), $driver, (bool) config('mcpserver.upgrade_traffic_gate_ready', false));
     }
 }

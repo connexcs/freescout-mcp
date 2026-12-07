@@ -58,6 +58,8 @@ final class UpdateChecker
         ];
     }
 
+    public function requiresRecovery(): bool { return $this->upgrader->hasRecoveryJournal(); }
+
     public function isStale(?int $now = null): bool
     {
         $cache = $this->readCache();

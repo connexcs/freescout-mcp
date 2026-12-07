@@ -51,6 +51,17 @@ final class UpdatePanelTest extends TestCase
         self::assertTrue($this->panel()->view()['can_start']);
     }
 
+    public function testRecoveryJournalBlocksStartsAfterThePriorJobFailed(): void
+    {
+        $this->h->publish('1.2.0'); $this->h->checker()->state(true);
+        $this->h->status()->failed('migration interrupted');
+        $path = $this->h->root.'/storage/framework/mcpserver-upgrade.lock.journal';
+        mkdir(dirname($path), 0775, true); file_put_contents($path, '{}');
+        self::assertStringContainsString('--recover', $this->panel()->startBlockedReason());
+        self::assertFalse($this->panel()->view()['can_start']);
+        self::assertTrue($this->panel()->view()['requires_recovery']);
+    }
+
     public function testBlockedWhenAlreadyUpToDate(): void
     {
         $this->h->publish('1.1.0');
