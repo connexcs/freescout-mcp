@@ -6,9 +6,18 @@
 
 - Tag edits support incremental add/remove, case-insensitive normalization, and
   optional administrator-only global creation with transactional catalogue locking.
+- Ticket search: UTC date boundaries, explicit assignee/state filters, and numbered
+  authorized pages alongside cursors. Search now scans beyond denied candidate windows.
+- Read-only ticket analysis extracts bounded deterministic signals with thread evidence,
+  tentative classifications, negation handling, and explicit partial-result coverage.
 
 ### Fixed
 
+- Ticket replies: a failed HTML-to-text conversion now falls back to tag-stripped text
+  for that reply, allowing thread and context tools to return the rest of the ticket.
+  Reply bodies are cleaned to valid UTF-8 and retain the 50,000-character limit.
+  The new `body_fallback` flag identifies fallback conversions; warnings contain only
+  the thread ID and exception type, never email content.
 - OAuth: the consent redirect is no longer blocked by FreeScout's Content-Security-Policy.
   The app layout emits `form-action 'self'`, and browsers enforce `form-action` across
   redirects, so approving consent returned a correct 302 that the browser then refused to

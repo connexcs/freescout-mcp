@@ -8,6 +8,8 @@ final class FakeReadRepository implements ReadRepository
 {
     /** @var array<int, array<string, mixed>> */
     public $tickets = [];
+    public $threads = null;
+    public $threadCalls = [];
 
     public function ticket(int $id): ?array
     {
@@ -16,6 +18,14 @@ final class FakeReadRepository implements ReadRepository
 
     public function ticketThreads(int $id, int $limit, ?string $cursor): array
     {
+        $this->threadCalls[] = [$id, $limit, $cursor];
+        if (null !== $this->threads) {
+            $before = \Modules\McpServer\Support\PageCursor::decode($cursor);
+            $rows = array_values(array_filter($this->threads, function ($row) use ($before) { return null === $before || $row['id'] < $before; }));
+            usort($rows, function ($a, $b) { return $b['id'] <=> $a['id']; });
+            $items = array_slice($rows, 0, $limit);
+            return ['items' => $items, 'next_cursor' => count($rows) > $limit ? \Modules\McpServer\Support\PageCursor::encode($items[count($items) - 1]['id']) : null];
+        }
         return ['items' => [['id' => 10, 'body' => 'Hello']], 'next_cursor' => null];
     }
 
