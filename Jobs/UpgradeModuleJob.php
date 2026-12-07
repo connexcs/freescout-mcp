@@ -1,0 +1,40 @@
+<?php
+
+namespace Modules\McpServer\Jobs;
+
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Queue\InteractsWithQueue;
+use Modules\McpServer\Upgrade\UpgraderFactory;
+
+/**
+ * Runs the module upgrade in FreeScout's queue worker (the CLI account that owns the
+ * files), never inside a web request. The outcome is recorded by UpgradeService.
+ */
+final class UpgradeModuleJob implements ShouldQueue
+{
+    use Dispatchable, InteractsWithQueue, Queueable;
+
+    /** The worker is told not to retry; a failed update needs a human. */
+    public $tries = 1;
+
+    /** Below the worker's own --timeout of 1800 seconds. */
+    public $timeout = 1500;
+
+    public function __construct()
+    {
+        $this->onQueue('default');
+    }
+
+    public function handle()
+    {
+        UpgraderFactory::service()->run();
+    }
+
+    /** Called when the worker kills or aborts the job before it could record an outcome. */
+    public function failed($exception = null)
+    {
+        UpgraderFactory::status()->failed('The update job stopped unexpectedly'.($exception ? ' ('.get_class($exception).')' : '').'. Check the module directory and storage/logs.');
+    }
+}

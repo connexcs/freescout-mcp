@@ -166,6 +166,27 @@ final class UpgraderTest extends TestCase
         self::assertSame('freescout:clear-cache', $last[2], 'cache is cleared again after the rollback');
     }
 
+    public function testAnyUnexpectedErrorAfterTheSwapAlsoRollsBack(): void
+    {
+        $this->runner->onRun = function (array $command): void {
+            if (($command[2] ?? '') === 'migrate') {
+                throw new \TypeError('something unforeseen');
+            }
+        };
+
+        try {
+            $this->upgrader()->upgrade($this->release, $this->log());
+            self::fail('expected a failure');
+        } catch (UpgradeException $e) {
+            self::assertStringContainsString('Unexpected error (TypeError)', $e->getMessage());
+            self::assertStringContainsString('Rolled back to 1.1.0', $e->getMessage());
+        }
+
+        self::assertSame('1.1.0', $this->installedVersionOnDisk());
+        self::assertFileExists($this->module.'/old-marker.txt');
+        self::assertFileDoesNotExist($this->root.'/storage/framework/mcpserver-upgrade.lock');
+    }
+
     public function testCacheClearFailureAlsoRollsBack(): void
     {
         $this->runner->failOn = 'freescout:clear-cache';

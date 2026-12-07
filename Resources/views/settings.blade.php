@@ -83,3 +83,5 @@
         </div>
     </div>
 </form>
+
+@include('mcpserver::partials.update-panel')

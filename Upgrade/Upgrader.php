@@ -89,6 +89,12 @@ final class Upgrader
 
         $this->preflight();
 
+        // The old code keeps running after the swap, but PHP loads classes lazily from the
+        // directory on disk, which by then holds the new release. Load what the failure
+        // paths use now so the old and new versions are never mixed.
+        class_exists(UpgradeException::class);
+        class_exists(UpgradeLock::class);
+
         $lock = new UpgradeLock($this->lockPath);
         $lock->acquire();
         $jobDir = $this->workDir.'/'.date('YmdHis').'-'.bin2hex(random_bytes(4));
@@ -129,11 +135,13 @@ final class Upgrader
                 $log('Migrations applied.');
                 $this->artisan(['freescout:clear-cache'], 120);
                 $log('Cache cleared.');
-            } catch (UpgradeException $e) {
+            } catch (\Throwable $e) {
                 $this->rollback($backup, $jobDir, $log);
 
+                $reason = $e instanceof UpgradeException ? $e->getMessage() : 'Unexpected error ('.get_class($e).').';
+
                 throw new UpgradeException(
-                    $e->getMessage().' Rolled back to '.$installed.'. The database was not rolled back; the migrations are additive.',
+                    $reason.' Rolled back to '.$installed.'. The database was not rolled back; the migrations are additive.',
                     0,
                     $e
                 );

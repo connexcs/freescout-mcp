@@ -3,13 +3,9 @@
 namespace Modules\McpServer\Console;
 
 use Illuminate\Console\Command;
-use Modules\McpServer\Upgrade\CurlHttpClient;
-use Modules\McpServer\Upgrade\GitHubReleaseSource;
-use Modules\McpServer\Upgrade\PackageVerifier;
 use Modules\McpServer\Upgrade\ProcOpenRunner;
 use Modules\McpServer\Upgrade\UpgradeException;
-use Modules\McpServer\Upgrade\UpgradeLock;
-use Modules\McpServer\Upgrade\Upgrader;
+use Modules\McpServer\Upgrade\UpgraderFactory;
 
 final class UpgradeCommand extends Command
 {
@@ -27,20 +23,7 @@ final class UpgradeCommand extends Command
             return 1;
         }
 
-        $storage = storage_path('app/mcpserver');
-        $http = new CurlHttpClient();
-        $upgrader = new Upgrader(
-            new GitHubReleaseSource($http),
-            $http,
-            new PackageVerifier(),
-            new ProcOpenRunner(),
-            dirname(__DIR__),
-            $storage.'/upgrade',
-            $storage.'/backups',
-            UpgradeLock::defaultPath(),
-            base_path('artisan'),
-            PHP_SAPI === 'cli' ? PHP_BINARY : 'php'
-        );
+        $upgrader = UpgraderFactory::upgrader();
 
         try {
             $state = $upgrader->check();
