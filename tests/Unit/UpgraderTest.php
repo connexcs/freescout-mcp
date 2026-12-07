@@ -212,18 +212,56 @@ final class UpgraderTest extends TestCase
         self::assertSame('freescout:clear-cache', $last[2], 'cache is cleared again after the rollback');
     }
 
-    public function testCacheClearFailureAlsoRollsBack(): void
+    public function testCacheClearFailureRetainsMigratedCodeAndRecoveryFinishesArchival(): void
     {
         $this->runner->failOn = 'freescout:clear-cache';
-
         try {
             $this->upgrader()->upgrade($this->release, $this->log());
             self::fail('expected a failure');
-        } catch (UpgradeException $e) {
-            self::assertStringContainsString('Rolled back', $e->getMessage());
-        }
+        } catch (UpgradeException $e) { self::assertStringContainsString('new code retained', $e->getMessage()); }
+        self::assertSame('1.2.0', $this->installedVersionOnDisk());
+        $journal = $this->root.'/storage/framework/mcpserver-upgrade.lock.journal';
+        $state = json_decode(file_get_contents($journal), true);
+        self::assertSame('migrated', $state['phase']);
+        $this->upgrader()->recover();
+        self::assertSame('1.2.0', $this->installedVersionOnDisk());
+        self::assertFileExists($state['backup'].'/old-marker.txt');
+        self::assertFileDoesNotExist($journal);
+    }
 
-        self::assertSame('1.1.0', $this->installedVersionOnDisk());
+    public function testUnstoppedChildRetainsTheNewTreeAndJournalWithoutRollback(): void
+    {
+        $this->runner->onRun = function (): void {
+            throw new \Modules\McpServer\Upgrade\UnstoppedProcessException(getmypid());
+        };
+        try {
+            $this->upgrader()->upgrade($this->release, $this->log());
+            self::fail('Expected a retained journal.');
+        } catch (UpgradeException $exception) { self::assertStringContainsString('Journal retained', $exception->getMessage()); }
+        self::assertSame('1.2.0', $this->installedVersionOnDisk());
+        self::assertCount(1, $this->runner->commands, 'no rollback cache process may start');
+        self::assertTrue(UpgradeLock::isSwapping($this->root.'/storage/framework/mcpserver-upgrade.lock'));
+        try {
+            $this->upgrader()->recover(true);
+            self::fail('A live PID must block even confirmed recovery.');
+        } catch (UpgradeException $exception) { self::assertStringContainsString('PID still exists', $exception->getMessage()); }
+    }
+
+    public function testRecoveryFinalizesAnAlreadyPublishedBackup(): void
+    {
+        try {
+            $this->upgrader()->upgrade($this->release, function (string $line): void {
+                if ('Cache cleared.' === $line) { throw new \RuntimeException('worker stopped before archival'); }
+            });
+            self::fail('Expected a completion journal.');
+        } catch (UpgradeException $exception) { self::assertStringContainsString('new code retained', $exception->getMessage()); }
+        $journal = $this->root.'/storage/framework/mcpserver-upgrade.lock.journal';
+        $state = json_decode(file_get_contents($journal), true);
+        rename($state['staged'], $state['backup']);
+        $this->upgrader()->recover();
+        self::assertSame('1.2.0', $this->installedVersionOnDisk());
+        self::assertFileExists($state['backup'].'/old-marker.txt');
+        self::assertFileDoesNotExist($journal);
     }
 
     public function testBadChecksumChangesNothing(): void

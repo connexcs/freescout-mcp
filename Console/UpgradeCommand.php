@@ -14,6 +14,7 @@ use Modules\McpServer\Upgrade\Upgrader;
 final class UpgradeCommand extends Command
 {
     protected $signature = 'mcpserver:upgrade
+        {--confirm-children-stopped : Confirm stopped artisan children and database compatibility for an uncertain interrupted migration}
         {--recover : Restore the previous module after an interrupted upgrade, without contacting GitHub}
         {--check : Only report the installed and the latest published version}
         {--yes : Do not ask for confirmation}';
@@ -22,10 +23,14 @@ final class UpgradeCommand extends Command
 
     public function handle()
     {
-        if (!extension_loaded('curl') || !class_exists(\ZipArchive::class) || !ProcOpenRunner::isAvailable()) {
-            $this->error('This command needs the PHP curl and zip extensions and proc_open (see disable_functions).');
-
-            return 1;
+        if (!$this->option('recover') && !extension_loaded('curl')) {
+            $this->error('Update checks need the PHP curl extension.'); return 1;
+        }
+        if ((!$this->option('check') || $this->option('recover')) && !ProcOpenRunner::isAvailable()) {
+            $this->error('Upgrade and recovery need proc_open.'); return 1;
+        }
+        if (!$this->option('check') && !$this->option('recover') && !class_exists(\ZipArchive::class)) {
+            $this->error('Upgrades need the PHP zip extension.'); return 1;
         }
 
         $storage = storage_path('app/mcpserver');
@@ -45,7 +50,7 @@ final class UpgradeCommand extends Command
 
         try {
             if ($this->option('recover')) {
-                $upgrader->recover();
+                $upgrader->recover((bool) $this->option('confirm-children-stopped'));
                 $this->info('Recovery complete. Database migrations are not rolled back.');
                 return 0;
             }
