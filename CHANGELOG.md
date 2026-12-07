@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- Read-only ticket analysis extracts bounded deterministic signals with thread evidence,
+  tentative classifications, negation handling, and explicit partial-result coverage.
+
 ### Fixed
 
 - Ticket replies: a failed HTML-to-text conversion now falls back to tag-stripped text
