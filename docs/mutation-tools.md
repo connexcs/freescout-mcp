@@ -70,14 +70,18 @@ alone cannot create global tags. No creation flag is needed to edit visible exis
 tags. Creation is supported on the existing compatible Tags schema (name and ID,
 optional counter and timestamps, with defaults for any module-specific columns).
 
-Run the module migrations before enabling creation. Tag edits run in a transaction
-and lock the target conversation before reading assignments; concurrent MCP add/remove
-calls on that ticket read the preceding committed set rather than overwriting it.
-Creation first locks a migration-seeded singleton row before any conversation reads establish a database snapshot; this serializes names across tickets
-and avoids duplicate MCP-created tags. Retries reuse the existing idempotency response;
-all writes roll back together on failure. MySQL/MariaDB and PostgreSQL row locks provide
-this serialization; SQLite uses its database write lock. Other integrations that edit
-tags must use compatible locking/uniqueness rules to coordinate with MCP writers.
+Run the module migrations before enabling creation. On MySQL/MariaDB and PostgreSQL,
+tag edits lock the target conversation before reading assignments; concurrent MCP
+add/remove calls on that ticket read the preceding committed set rather than
+overwriting it. Creation first locks a migration-seeded singleton row before any
+conversation reads establish a database snapshot; this serializes MCP-created names
+across tickets. The transaction-entry requirements below protect these guarantees.
+Retries reuse a completed idempotency response; all writes roll back together on failure.
+SQLite does not support these row locks: competing writers may fail with `SQLITE_BUSY`
+and require a client retry with the same idempotency key. Blocking serialization is
+not guaranteed on SQLite; its integration coverage uses isolated fixtures. Other
+integrations that edit tags must use compatible locking/uniqueness rules to coordinate
+with MCP writers.
 Audits contain the action, creation flag and count, never tag names.
 
 Examples: `{"ticket_id":7,"action":"add","tags":["priority"],"idempotency_key":"tag-add-0001"}`;
