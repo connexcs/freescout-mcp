@@ -18,6 +18,7 @@ $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 // FreeScout's pinned Laravel 5.5 dependencies emit PHP 8.4 deprecations that
 // its error handler otherwise promotes to exceptions in this test fixture.
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED);
+set_exception_handler(function ($exception) { fwrite(STDERR, get_class($exception).': '.$exception->getMessage()."\n"); exit(1); });
 
 if (!$app->environment('testing') || 'sqlite' !== config('database.default') || ':memory:' !== config('database.connections.sqlite.database')) {
     fwrite(STDERR, "Refusing to run unless an in-memory SQLite testing database is configured.\n");
@@ -326,9 +327,9 @@ if (null === $repository->ticket($ticketA) || null === $repository->ticket($tick
 
 $setUser($admin); config(['mcpserver.tag_lookup_scan_limit' => 200, 'mcpserver.tag_creation_enabled' => true]);
 for ($i = 0; $i < 201; ++$i) { \DB::table('tags')->insert(['name' => 'Bounded lookup '.$i]); }
-$beforeRemoval = \DB::table('conversation_tag')->where('conversation_id', $ticketA)->pluck('tag_id')->all();
+$beforeRemoval = \DB::table('conversation_tag')->where('conversation_id', $ticketA)->orderBy('tag_id')->get()->pluck('tag_id')->all();
 $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Missing in a large catalogue'], 'action' => 'remove', 'idempotency_key' => 'bounded-tag-removal-01']);
-if ($beforeRemoval !== \DB::table('conversation_tag')->where('conversation_id', $ticketA)->pluck('tag_id')->all()) { throw new \RuntimeException('Absent removal changed assignments in a large catalogue.'); }
+if ($beforeRemoval !== \DB::table('conversation_tag')->where('conversation_id', $ticketA)->orderBy('tag_id')->get()->pluck('tag_id')->all()) { throw new \RuntimeException('Absent removal changed assignments in a large catalogue.'); }
 try {
     $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Never create from partial lookup'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'bounded-tag-lookup-01']);
     throw new \RuntimeException('An incomplete tag lookup created a tag.');
