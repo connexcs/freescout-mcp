@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- Unsent draft replies support safe Markdown and explicit TO/CC/BCC overrides.
+  Omitted recipients inherit the existing exchange; empty CC/BCC lists clear them.
+
 ### Fixed
 
 - OAuth: the consent redirect is no longer blocked by FreeScout's Content-Security-Policy.

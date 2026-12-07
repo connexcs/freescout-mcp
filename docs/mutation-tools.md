@@ -52,3 +52,29 @@ Published replies and newly created conversations follow FreeScout's normal conv
 `mcpserver_audit_logs` records successful, replayed, denied, validation-failed, and internal-failure outcomes. It stores actor/token identifiers, tool and target identifiers, the idempotency key, an error classification, and safe metadata such as body length, requested status, assignee ID, recipient count, tag count, and whether a customer-visible operation was explicitly confirmed.
 
 Bearer tokens, message bodies, note text, email addresses, tag contents, and unnecessary customer data are not logged. Audit retention is operator-managed; deleting old audit and completed idempotency rows does not affect FreeScout tickets.
+
+### Draft formatting and recipients
+
+`freescout_create_draft_reply` accepts `body_format: "plain"` (default) or
+`"markdown"`. Markdown uses CommonMark with raw HTML escaped, unsafe link schemes
+blocked, nesting capped at 20, and FreeScout's editor HTML purifier applied before
+storage. Paragraphs, lists, emphasis, inline code and fenced code blocks are supported.
+Code is escaped as text. Input is limited to 100,000 UTF-8 characters; rendered Markdown
+is limited to 500,000 bytes. No external model or attachment fetch is involved.
+
+Each of `to`, `cc`, and `bcc` independently overrides recipients when supplied, with
+at most 50 validated addresses per field. Omitted TO inherits the latest published
+outbound message's nonempty TO, falling back to the conversation customer for a first
+reply. Omitted CC/BCC inherit current conversation values (including explicit empty
+lists), or the last outbound values if the conversation field is unavailable. Empty
+CC/BCC arrays clear them. TO must contain at least one address; explicit `to: []`
+and an unavailable inherited TO are rejected instead of silently readdressing a draft.
+Invalid inherited addresses require an explicit override.
+
+Example: `{"ticket_id":7,"body":"**Summary**\n\n- First step","body_format":"markdown","to":["customer@example.test"],"cc":[],"idempotency_key":"draft-format-001"}`.
+Drafts retain user attribution and update permission checks. They stay in draft state;
+no send events or delivery jobs run. New options participate in the idempotency hash;
+audits contain counts/format/lengths, never body text or addresses.
+
+Design reference: [Very Good Plugins draft recipients](https://github.com/verygoodplugins/mcp-freescout/blob/63f3226efe286841112e6d3a44e7875127178359/src/draft-recipients.ts).
+This implementation uses the native editor and an independent CommonMark renderer.

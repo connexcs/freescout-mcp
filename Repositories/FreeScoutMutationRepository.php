@@ -79,13 +79,21 @@ final class FreeScoutMutationRepository implements MutationRepository
         ];
     }
 
-    public function createDraftReply(int $ticketId, string $body, array $cc, array $bcc): array
+    public function createDraftReply(int $ticketId, string $body, ?array $cc, ?array $bcc, ?array $to = null, string $bodyFormat = 'plain'): array
     {
         $conversation = $this->authorizedConversation($ticketId);
         $user = $this->user();
-        if ('' === trim((string) $conversation->customer_email)) {
-            throw new ToolCallException('Ticket has no reply recipient.');
-        }
+        $outbound = Thread::where('conversation_id', $ticketId)->where('state', Thread::STATE_PUBLISHED)
+            ->where('type', Thread::TYPE_MESSAGE)->whereNotNull('to')->where('to', '!=', '[]')->where('to', '!=', '')
+            ->orderBy('id', 'desc')->first();
+        $recipients = \Modules\McpServer\Support\DraftRecipients::resolve($to, $cc, $bcc, [
+            'to' => $outbound ? $outbound->getToArray() : (trim((string) $conversation->customer_email) !== '' ? [$conversation->customer_email] : []),
+            'cc' => null !== $conversation->cc ? $conversation->getCcArray() : ($outbound ? $outbound->getCcArray() : []),
+            'bcc' => null !== $conversation->bcc ? $conversation->getBccArray() : ($outbound ? $outbound->getBccArray() : []),
+        ]);
+        $html = \Modules\McpServer\Support\DraftBody::render($body, $bodyFormat);
+        // Use the same sanitizer as the FreeScout editor, after safe Markdown rendering.
+        if ('markdown' === $bodyFormat) { $html = \Helper::purifyHtml($html); }
 
         $thread = new Thread();
         $thread->conversation_id = $conversation->id;
@@ -96,10 +104,10 @@ final class FreeScoutMutationRepository implements MutationRepository
         $thread->source_type = Thread::SOURCE_TYPE_WEB;
         $thread->customer_id = $conversation->customer_id;
         $thread->created_by_user_id = $user->id;
-        $thread->body = $this->plainTextHtml($body);
-        $thread->setTo($conversation->customer_email);
-        $thread->setCc($cc);
-        $thread->setBcc($bcc);
+        $thread->body = $html;
+        $thread->setTo($recipients['to']);
+        $thread->setCc($recipients['cc']);
+        $thread->setBcc($recipients['bcc']);
         $thread->save();
 
         if (!$conversation->addToFolder(Folder::TYPE_DRAFTS)) {
