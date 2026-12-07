@@ -299,9 +299,6 @@ final class FreeScoutMutationRepository implements MutationRepository
     public function setTicketTags(int $ticketId, array $tags, string $action = 'replace', bool $createMissing = false): array
     {
         return \DB::transaction(function () use ($ticketId, $tags, $action, $createMissing) {
-            // Every MCP tag edit locks the conversation before reading its current assignments.
-            $conversation = $this->authorizedConversation($ticketId);
-            if (!$this->tagsAvailable()) { throw new ToolCallException('Tags module is unavailable.'); }
             $normalized = \Modules\McpServer\Support\TagEdit::names($tags, $action);
             if ($createMissing && (!$this->user()->isAdmin() || !config('mcpserver.tag_creation_enabled', false))) {
                 throw new ToolCallException('Global tag creation requires an administrator and MCP_SERVER_TAG_CREATION_ENABLED.');
@@ -313,6 +310,9 @@ final class FreeScoutMutationRepository implements MutationRepository
                     throw new ToolCallException('Run the MCP tag-lock migration before enabling tag creation.');
                 }
             }
+            // Every MCP tag edit locks the conversation before reading its current assignments.
+            $conversation = $this->authorizedConversation($ticketId);
+            if (!$this->tagsAvailable()) { throw new ToolCallException('Tags module is unavailable.'); }
             $tagIds = [];
             foreach ($normalized as $name) {
                 $existing = \DB::table('tags')->whereRaw('LOWER(name) = ?', [mb_strtolower($name, 'UTF-8')])->orderBy('id')->first();
@@ -326,7 +326,7 @@ final class FreeScoutMutationRepository implements MutationRepository
                     }
                     $tagIds[] = (int) \DB::table('tags')->insertGetId($attributes);
                 } else {
-                    if (!$createMissing && !$this->tagVisibleToUser((int) $existing->id)) {
+                    if (!$this->tagVisibleToUser((int) $existing->id)) {
                         if ('remove' === $action) { continue; }
                         throw new ToolCallException('Unknown tag: '.$name.'.');
                     }

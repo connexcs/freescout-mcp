@@ -73,8 +73,8 @@ optional counter and timestamps, with defaults for any module-specific columns).
 Run the module migrations before enabling creation. Tag edits run in a transaction
 and lock the target conversation before reading assignments; concurrent MCP add/remove
 calls on that ticket read the preceding committed set rather than overwriting it.
-Creation also locks a migration-seeded singleton row to serialize names across tickets
-and avoid duplicate MCP-created tags. Retries reuse the existing idempotency response;
+Creation first locks a migration-seeded singleton row before any conversation reads establish a database snapshot; this serializes names across tickets
+and avoids duplicate MCP-created tags. Retries reuse the existing idempotency response;
 all writes roll back together on failure. MySQL/MariaDB and PostgreSQL row locks provide
 this serialization; SQLite uses its database write lock. Other integrations that edit
 tags must use compatible locking/uniqueness rules to coordinate with MCP writers.
@@ -84,3 +84,16 @@ Examples: `{"ticket_id":7,"action":"add","tags":["priority"],"idempotency_key":"
 `{"ticket_id":7,"action":"remove","tags":["priority"],"idempotency_key":"tag-remove-0001"}`.
 Design reference: [Very Good Plugins tag edits](https://github.com/verygoodplugins/mcp-freescout/blob/63f3226efe286841112e6d3a44e7875127178359/src/freescout-api.ts).
 Native locked edits avoid the reference REST read/replace race.
+
+Concurrent database regression check (empty disposable MariaDB/MySQL database only):
+
+```sh
+APP_ENV=testing DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 \
+DB_DATABASE=mcpserver_tag_concurrency_test DB_USERNAME=test DB_PASSWORD=local-test \
+php scripts/freescout-tag-concurrency.php /path/to/freescout
+```
+
+The script races two independent PHP/database connections on the same ticket, then
+races case variants of one new global name across different tickets. It verifies
+blocked row-lock acquisition, preserved assignments, a single tag, and correct counters.
+It refuses a nonempty database; use a fresh database for each run.

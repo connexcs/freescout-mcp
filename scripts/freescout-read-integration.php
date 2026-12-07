@@ -261,6 +261,11 @@ try {
     throw new \RuntimeException('Conversation update permission created a global tag.');
 } catch (\Mcp\Exception\ToolCallException $expected) {}
 $setUser($admin);
+$orphanTag = \DB::table('tags')->insertGetId(['name' => 'Unlinked global']);
+try {
+    $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Unlinked global'], 'create_missing' => true, 'idempotency_key' => 'tag-integration-orphan']);
+    throw new \RuntimeException('Creation opt-in bypassed existing tag visibility.');
+} catch (\Mcp\Exception\ToolCallException $expected) {}
 $createdTag = $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['New global'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'tag-integration-005']);
 $mutationTools->setTicketTags(['ticket_id' => $ticketLimited, 'tags' => ['NEW GLOBAL'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'tag-integration-006']);
 if (1 !== \DB::table('tags')->whereRaw('LOWER(name) = ?', ['new global'])->count()) { throw new \RuntimeException('Case variations duplicated a global tag.'); }
