@@ -32,14 +32,19 @@ final class UpgradeModuleJob implements ShouldQueue
 
     public function handle()
     {
-        if (!WorkerTimeout::isAvailable()) {
-            $status = UpgraderFactory::status();
-            if ($status->claim($this->requestId)) {
-                $status->forJob($this->requestId)->failed('The upgrade worker requires CLI PHP with PCNTL signal/alarm functions. Check the supervised queue worker configuration.');
+        try {
+            if (!WorkerTimeout::isAvailable()) {
+                $status = UpgraderFactory::status();
+                if ($status->claim($this->requestId)) {
+                    $status->forJob($this->requestId)->failed('The upgrade worker requires CLI PHP with PCNTL signal/alarm functions. Check the supervised queue worker configuration.');
+                }
+                return;
             }
-            return;
+            WorkerTimeout::run(function (): void { UpgraderFactory::service()->run($this->requestId); }, $this->timeout);
+        } finally {
+            // A failed migration may also leave new code installed. Never reuse this VM.
+            UpgraderFactory::retireWorker();
         }
-        WorkerTimeout::run(function (): void { UpgraderFactory::service()->run($this->requestId); }, $this->timeout);
     }
 
     /** Called when the worker kills or aborts the job before it could record an outcome. */

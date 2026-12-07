@@ -185,3 +185,9 @@ functions and enforces its own 1500-second deadline, even outside daemon mode.
 The status lease is 1800 seconds. A worker killed before it can report failure
 expires through that lease; any surviving artisan child still holds deployment
 locks and a recovery journal, so it cannot race another filesystem upgrade.
+
+After each upgrade job returns, it sets Laravel's active worker `shouldQuit` flag.
+Laravel acknowledges the job before exiting its daemon loop, and the configured
+supervisor then starts a fresh PHP process. This also applies after failures that
+may have left new module code installed, preventing later jobs from reusing old
+module class definitions. A deadline exit already terminates the worker directly.

@@ -32,4 +32,17 @@ $queued = \DB::table('jobs')->first();
 if (!$queued || 'custom-module-updates' !== $queued->queue || 1 !== \DB::table('jobs')->count()) {
     throw new \RuntimeException('Upgrade dispatch did not inherit the configured connection queue.');
 }
-fwrite(STDOUT, "Upgrade job dispatch inherits the configured database queue; no job executed.\n");
+// Consume only a harmless probe; the real upgrade payload above is never executed.
+\DB::table('jobs')->delete();
+class McpUpgradeWorkerRetirementProbe implements \Illuminate\Contracts\Queue\ShouldQueue
+{
+    use \Illuminate\Bus\Queueable;
+    public function handle() { \Modules\McpServer\Upgrade\UpgraderFactory::retireWorker(); }
+}
+$app->make(\Illuminate\Contracts\Bus\Dispatcher::class)->dispatch(new McpUpgradeWorkerRetirementProbe());
+$worker = $app->make('queue.worker');
+$worker->runNextJob('database', 'custom-module-updates', new \Illuminate\Queue\WorkerOptions());
+if (!$worker->shouldQuit || 0 !== \DB::table('jobs')->count()) {
+    throw new \RuntimeException('Worker retirement did not allow acknowledgement before exit.');
+}
+fwrite(STDOUT, "Configured queue routing and acknowledged worker retirement passed; no upgrade executed.\n");

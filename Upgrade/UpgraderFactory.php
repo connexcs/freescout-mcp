@@ -30,6 +30,12 @@ final class UpgraderFactory
         );
     }
 
+    /** Laravel acknowledges the current job before honoring this graceful-exit flag. */
+    public static function retireWorker(): void
+    {
+        app('queue.worker')->shouldQuit = true;
+    }
+
     public static function status(): UpgradeStatus
     {
         return new UpgradeStatus(self::storageDir().'/upgrade-status.json');
