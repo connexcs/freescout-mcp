@@ -98,7 +98,8 @@ races case variants of one new global name across different tickets. It verifies
 blocked row-lock acquisition, preserved assignments, a single tag, and correct counters.
 It refuses a nonempty database; use a fresh database for each run.
 
-Tag name lookups first use the native name index. If database collation does not
+Removal resolves names only against the target ticket’s assigned tags, so absent removals
+remain harmless regardless of global catalogue size. Add/replace name lookups first use the native name index. If database collation does not
 resolve a Unicode case variant (or the name is absent), the fallback inspects at most
 `MCP_SERVER_TAG_LOOKUP_SCAN_LIMIT` rows (default 2,000; clamped to 200–10,000).
 An unresolved lookup that reaches this bound is rejected without writes, rather than

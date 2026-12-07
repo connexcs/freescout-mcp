@@ -313,7 +313,7 @@ final class FreeScoutMutationRepository implements MutationRepository
             // Every MCP tag edit locks the conversation before reading its current assignments.
             $conversation = $this->authorizedConversation($ticketId);
             if (!$this->tagsAvailable()) { throw new ToolCallException('Tags module is unavailable.'); }
-            $existingTags = $this->tagsByNormalizedName($normalized);
+            $existingTags = 'remove' === $action ? $this->assignedTagsByNormalizedName((int) $conversation->id, $normalized) : $this->tagsByNormalizedName($normalized);
             $tagIds = [];
             foreach ($normalized as $name) {
                 $existing = $existingTags[\Modules\McpServer\Support\TagEdit::key($name)] ?? null;
@@ -361,6 +361,26 @@ final class FreeScoutMutationRepository implements MutationRepository
                 })->all(),
             ];
         });
+    }
+
+    /** Removal only needs the target's assignments; absent names never scan the global catalogue. */
+    private function assignedTagsByNormalizedName(int $ticketId, array $names): array
+    {
+        $wanted = [];
+        foreach ($names as $name) { $wanted[\Modules\McpServer\Support\TagEdit::key($name)] = true; }
+        $found = []; $after = 0;
+        while ($wanted) {
+            $rows = \DB::table('tags')->join('conversation_tag', 'conversation_tag.tag_id', '=', 'tags.id')
+                ->where('conversation_tag.conversation_id', $ticketId)->where('tags.id', '>', $after)
+                ->orderBy('tags.id')->limit(200)->get(['tags.id', 'tags.name']);
+            foreach ($rows as $row) {
+                $key = \Modules\McpServer\Support\TagEdit::key((string) $row->name);
+                if (isset($wanted[$key])) { $found[$key] = $row; unset($wanted[$key]); }
+                $after = (int) $row->id;
+            }
+            if (count($rows) < 200) { break; }
+        }
+        return $found;
     }
 
     /** Match using the same Unicode normalization as validation, independent of DB collation. */
