@@ -55,7 +55,7 @@ final class TagEditTest extends TestCase
 
     public static function repositoryFailures(): array
     {
-        return [[TagEdit::CREATION_DENIED], [TagEdit::MIGRATION_REQUIRED], [TagEdit::LOOKUP_LIMIT]];
+        return [[TagEdit::READ_COMMITTED_REQUIRED], [TagEdit::CREATION_DENIED], [TagEdit::MIGRATION_REQUIRED], [TagEdit::LOOKUP_LIMIT]];
     }
 
     /** @dataProvider invalidNames */

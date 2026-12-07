@@ -133,3 +133,13 @@ audits contain counts/format/lengths, never body text or addresses.
 
 Design reference: [Very Good Plugins draft recipients](https://github.com/verygoodplugins/mcp-freescout/blob/63f3226efe286841112e6d3a44e7875127178359/src/draft-recipients.ts).
 This implementation uses the native editor and an independent CommonMark renderer.
+
+PostgreSQL tag mutations explicitly select `READ COMMITTED` at the start of the
+executor-owned transaction, before reading the idempotency table. Each statement
+after a waited-for mutex therefore sees the preceding creator's committed tag.
+Caller-owned transactions at another isolation level are rejected instead of changing
+an existing snapshot or risking duplicate case variants. The repository also checks
+this requirement for direct callers. This policy applies to all tag actions, including
+conflicting replacements. The PostgreSQL concurrency job starts workers with a
+`REPEATABLE READ` session default, uses the real idempotency executor and audit tables,
+checks the effective isolation at each lock attempt, and verifies replayed retries.

@@ -44,6 +44,7 @@ final class MutationExecutor implements MutationRunner
 
         try {
             return \DB::transaction(function () use ($tool, $targetType, $targetId, $key, $safeMeta, $operation, $tokenId, $hash) {
+                $this->configureTagTransaction($tool);
                 $record = McpIdempotency::where('token_id', $tokenId)
                     ->where('tool', $tool)
                     ->where('idempotency_key', $key)
@@ -103,6 +104,18 @@ final class MutationExecutor implements MutationRunner
             $this->audit->record($tool, $targetType, $targetId, $outcome, $key, $safeMeta, $error);
         } catch (\Throwable $ignored) {
             // The original mutation error must never be hidden by audit storage failure.
+        }
+    }
+
+    private function configureTagTransaction(string $tool): void
+    {
+        if ('freescout_set_ticket_tags' !== $tool || 'pgsql' !== \DB::connection()->getDriverName()) { return; }
+        // Set isolation before the idempotency query establishes a PostgreSQL snapshot.
+        // Row locks alone cannot refresh an earlier REPEATABLE READ snapshot.
+        if (1 === \DB::transactionLevel()) {
+            \DB::statement('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+        } elseif ('read committed' !== \DB::selectOne('SHOW transaction_isolation')->transaction_isolation) {
+            throw new ToolCallException(\Modules\McpServer\Support\TagEdit::READ_COMMITTED_REQUIRED);
         }
     }
 

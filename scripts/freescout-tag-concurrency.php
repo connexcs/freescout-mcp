@@ -1,6 +1,6 @@
 <?php
 
-// Run only against a disposable, initially empty MySQL/MariaDB test database.
+// Run only against a disposable, initially empty MySQL/MariaDB or PostgreSQL test database.
 $root = isset($argv[1]) ? realpath($argv[1]) : false;
 if (!$root || !is_file($root.'/bootstrap/app.php')) { fwrite(STDERR, "Supply a FreeScout checkout.\n"); exit(2); }
 require $root.'/vendor/autoload.php';
@@ -9,44 +9,63 @@ $app = require $root.'/bootstrap/app.php';
 $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED);
 set_exception_handler(function ($exception) { fwrite(STDERR, get_class($exception).': '.$exception->getMessage()."\n"); exit(1); });
-if (!$app->environment('testing') || 'mysql' !== config('database.default') || 'mcpserver_tag_concurrency_test' !== config('database.connections.mysql.database')) {
-    fwrite(STDERR, "Requires APP_ENV=testing, DB_CONNECTION=mysql, DB_DATABASE=mcpserver_tag_concurrency_test. Use an empty disposable database.\n"); exit(2);
+$driver = config('database.default');
+if (!$app->environment('testing') || !in_array($driver, ['mysql', 'pgsql'], true) || 'mcpserver_tag_concurrency_test' !== config('database.connections.'.$driver.'.database')) {
+    fwrite(STDERR, "Requires APP_ENV=testing, DB_CONNECTION=mysql|pgsql, DB_DATABASE=mcpserver_tag_concurrency_test. Use an empty disposable database.\n"); exit(2);
 }
-\DB::statement('SET SESSION innodb_lock_wait_timeout = 10');
+if ('pgsql' === $driver) {
+    \DB::statement("SET lock_timeout TO '10s'");
+} else { \DB::statement('SET SESSION innodb_lock_wait_timeout = 10'); }
 config(['mcpserver.tag_creation_enabled' => true]);
 
 $repository = static function () {
     $context = new \Modules\McpServer\Security\McpRequestContext();
     $user = \App\User::findOrFail(1); \Auth::setUser($user);
     $context->set(new \Modules\McpServer\Security\AuthenticatedPrincipal($user, (object) ['id' => 1]));
-    return new \Modules\McpServer\Repositories\FreeScoutMutationRepository($context);
+    $repo = new \Modules\McpServer\Repositories\FreeScoutMutationRepository($context);
+    $executor = new \Modules\McpServer\Mutations\MutationExecutor($context, new \Modules\McpServer\Mutations\AuditLogger($context), new \Modules\McpServer\Security\TokenCodec('concurrency-test-pepper'));
+    return [$repo, new \Modules\McpServer\Mutations\MutationToolService($repo, $executor)];
 };
+
+trait McpTagLockAttemptObserver
+{
+    private $observe;
+    public function __construct(callable $observe) { $this->observe = $observe; }
+    public function compileSelect(\Illuminate\Database\Query\Builder $query)
+    {
+        ($this->observe)($query);
+        return parent::compileSelect($query);
+    }
+}
 
 if ('--worker' === ($argv[2] ?? null)) {
     try {
         [$ticket, $namesJson, $create, $action, $directory, $label, $lockTable] = array_slice($argv, 3);
-        $repo = $repository();
-        $recordAttempt = function ($query) use ($directory, $label, $lockTable) {
+        if ('pgsql' === $driver) {
+            // Reproduce installations whose session default would establish a stale
+            // snapshot at the real executor's earlier idempotency lookup.
+            \DB::statement('SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        }
+        $components = $repository(); $tools = $components[1];
+        $recordAttempt = function ($query) use ($directory, $label, $lockTable, $driver) {
             if ($query->from === $lockTable && !is_file($directory.'/'.$label.'-attempt')) {
+                if ('pgsql' === $driver && 'read committed' !== \DB::selectOne('SHOW transaction_isolation')->transaction_isolation) {
+                    throw new \RuntimeException('Tag transaction did not override the stale session isolation.');
+                }
                 file_put_contents($directory.'/'.$label.'-attempt.tmp', true === $query->lock ? 'for_update' : 'missing_lock');
                 rename($directory.'/'.$label.'-attempt.tmp', $directory.'/'.$label.'-attempt');
             }
         };
         // Observe compilation before PDO executes the SELECT; query listeners fire only
         // after a blocked query returns and cannot synchronize the actual lock attempt.
-        $grammar = new class($recordAttempt) extends \Illuminate\Database\Query\Grammars\MySqlGrammar {
-            private $observe;
-            public function __construct(callable $observe) { $this->observe = $observe; }
-            public function compileSelect(\Illuminate\Database\Query\Builder $query)
-            {
-                ($this->observe)($query);
-                return parent::compileSelect($query);
-            }
-        };
+        $grammar = 'pgsql' === $driver
+            ? new class($recordAttempt) extends \Illuminate\Database\Query\Grammars\PostgresGrammar { use McpTagLockAttemptObserver; }
+            : new class($recordAttempt) extends \Illuminate\Database\Query\Grammars\MySqlGrammar { use McpTagLockAttemptObserver; };
         $grammar->setTablePrefix(\DB::connection()->getTablePrefix());
         \DB::connection()->setQueryGrammar($grammar);
-        \DB::listen(function ($query) use ($directory, $label) {
-            if (str_contains($query->sql, 'for update')) {
+        \DB::listen(function ($query) use ($directory, $label, $lockTable, $driver) {
+            $quotedTable = 'pgsql' === $driver ? '"'.$lockTable.'"' : '`'.$lockTable.'`';
+            if (str_contains($query->sql, 'for update') && str_contains($query->sql, 'from '.$quotedTable)) {
                 file_put_contents($directory.'/'.$label.'-acquired', '1');
             }
         });
@@ -56,13 +75,17 @@ if ('--worker' === ($argv[2] ?? null)) {
             if (microtime(true) > $deadline) { throw new \RuntimeException('Worker start timeout.'); }
             usleep(10000);
         }
-        $repo->setTicketTags((int) $ticket, json_decode($namesJson, true, 512, JSON_THROW_ON_ERROR), $action, '1' === $create);
+        $arguments = ['ticket_id' => (int) $ticket, 'tags' => json_decode($namesJson, true, 512, JSON_THROW_ON_ERROR), 'action' => $action, 'create_missing' => '1' === $create, 'idempotency_key' => 'tag-race-'.basename($directory).'-'.$label];
+        $result = $tools->setTicketTags($arguments);
+        $replay = $tools->setTicketTags($arguments);
+        if (!$replay['replayed'] || $result['tags'] !== $replay['tags']) { throw new \RuntimeException('Concurrent mutation retry did not replay its result.'); }
         exit(0);
     } catch (\Throwable $exception) { fwrite(STDERR, get_class($exception).': '.$exception->getMessage()."\n"); exit(1); }
 }
 
-if (\DB::select('SHOW TABLES')) { throw new \RuntimeException('Refusing to modify a nonempty test database.'); }
-$schema = \Schema::connection('mysql');
+$tables = 'pgsql' === $driver ? \DB::select('SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = current_schema()') : \DB::select('SHOW TABLES');
+if ($tables) { throw new \RuntimeException('Refusing to modify a nonempty test database.'); }
+$schema = \Schema::connection($driver);
 $schema->create('users', function ($t) { $t->increments('id'); $t->string('first_name'); $t->string('last_name'); $t->string('email'); $t->integer('role'); $t->integer('type'); $t->integer('status'); $t->text('permissions')->nullable(); $t->timestamps(); });
 $schema->create('mailboxes', function ($t) { $t->increments('id'); $t->string('name'); $t->string('email'); $t->timestamps(); });
 $schema->create('customers', function ($t) { $t->increments('id'); });
@@ -72,6 +95,8 @@ $schema->create('tags', function ($t) { $t->increments('id'); $t->string('name')
 $schema->create('conversation_tag', function ($t) { $t->integer('conversation_id'); $t->integer('tag_id'); $t->unique(['conversation_id', 'tag_id']); });
 require dirname(__DIR__).'/Database/Migrations/2026_12_07_000000_create_mcpserver_tag_locks_table.php';
 (new \CreateMcpserverTagLocksTable())->up();
+require dirname(__DIR__).'/Database/Migrations/2026_08_31_000000_create_mcpserver_mutation_tables.php';
+(new \CreateMcpserverMutationTables())->up();
 \DB::table('users')->insert(['id' => 1, 'first_name' => 'Test', 'last_name' => 'Admin', 'email' => 'admin@example.test', 'role' => \App\User::ROLE_ADMIN, 'type' => \App\User::TYPE_USER, 'status' => \App\User::STATUS_ACTIVE]);
 \DB::table('mailboxes')->insert(['id' => 1, 'name' => 'Test', 'email' => 'support@example.test']);
 \DB::table('customers')->insert(['id' => 1]);
@@ -128,7 +153,8 @@ $race = static function (array $operations, string $lockTable) {
 $race([[1, ['alpha'], 0, 'add'], [1, ['beta'], 0, 'add']], 'conversations');
 if (2 !== \DB::table('conversation_tag')->where('conversation_id', 1)->count()) { throw new \RuntimeException('Concurrent incremental edits lost an assignment.'); }
 // Conflicting replacements must produce one complete requested set, never a union.
-$repository()->setTicketTags(1, ['anchor'], 'replace');
+$components = $repository();
+$components[0]->setTicketTags(1, ['anchor'], 'replace');
 $race([[1, ['alpha', 'gamma'], 0, 'replace'], [1, ['beta', 'delta'], 0, 'replace']], 'conversations');
 $finalNames = \DB::table('tags')->join('conversation_tag', 'conversation_tag.tag_id', '=', 'tags.id')
     ->where('conversation_tag.conversation_id', 1)->orderBy('tags.name')->pluck('tags.name')->all();
@@ -136,8 +162,23 @@ if (!in_array($finalNames, [['alpha', 'gamma'], ['beta', 'delta']], true)) {
     throw new \RuntimeException('Concurrent replacements produced a partial or mixed final set.');
 }
 $race([[1, ['Älpha concurrent'], 1, 'add'], [2, ['älPHA CONCURRENT'], 1, 'add']], 'mcpserver_tag_locks');
-$created = \DB::table('tags')->whereRaw('LOWER(name) = ?', ['älpha concurrent'])->get();
+$created = \DB::table('tags')->whereIn('name', ['Älpha concurrent', 'älPHA CONCURRENT'])->get();
 if (1 !== count($created) || 2 !== (int) $created[0]->counter || 2 !== \DB::table('conversation_tag')->where('tag_id', $created[0]->id)->count()) {
     throw new \RuntimeException('Concurrent global creation duplicated a tag or lost an assignment.');
+}
+if ('pgsql' === $driver) {
+    \DB::transaction(function () use ($repository) {
+        \DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        \DB::table('mcpserver_idempotency')->count();
+        $components = $repository();
+        try {
+            $components[1]->setTicketTags(['ticket_id' => 1, 'tags' => ['Unsafe ambient snapshot'], 'create_missing' => true, 'idempotency_key' => 'unsafe-snapshot-001']);
+            throw new \RuntimeException('A caller-owned stale snapshot was allowed.');
+        } catch (\Mcp\Exception\ToolCallException $exception) {
+            if (\Modules\McpServer\Support\TagEdit::READ_COMMITTED_REQUIRED !== $exception->getMessage()) { throw $exception; }
+        }
+    });
+    if (1 !== \DB::table('mcpserver_audit_logs')->where('idempotency_key', 'unsafe-snapshot-001')->count()) { throw new \RuntimeException('Rejected ambient transaction produced duplicate audits.'); }
+    if (\DB::table('tags')->where('name', 'Unsafe ambient snapshot')->exists()) { throw new \RuntimeException('A rejected transaction created a tag.'); }
 }
 fwrite(STDOUT, "Two-connection lock attempts, conflicting replacements, incremental edits, and case-insensitive global creation passed.\n");

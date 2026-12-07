@@ -308,6 +308,9 @@ final class FreeScoutMutationRepository implements MutationRepository
     public function setTicketTags(int $ticketId, array $tags, string $action = 'replace', bool $createMissing = false): array
     {
         return \DB::transaction(function () use ($ticketId, $tags, $action, $createMissing) {
+            if ('pgsql' === \DB::connection()->getDriverName() && 'read committed' !== \DB::selectOne('SHOW transaction_isolation')->transaction_isolation) {
+                throw new ToolCallException(\Modules\McpServer\Support\TagEdit::READ_COMMITTED_REQUIRED);
+            }
             $normalized = \Modules\McpServer\Support\TagEdit::names($tags, $action);
             if ($createMissing && (!$this->user()->isAdmin() || !config('mcpserver.tag_creation_enabled', false))) {
                 throw new ToolCallException(\Modules\McpServer\Support\TagEdit::CREATION_DENIED);
