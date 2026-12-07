@@ -75,7 +75,7 @@ if ('--worker' === ($argv[2] ?? null)) {
             if (microtime(true) > $deadline) { throw new \RuntimeException('Worker start timeout.'); }
             usleep(10000);
         }
-        $arguments = ['ticket_id' => (int) $ticket, 'tags' => json_decode($namesJson, true, 512, JSON_THROW_ON_ERROR), 'action' => $action, 'create_missing' => '1' === $create, 'idempotency_key' => 'tag-race-'.basename($directory).'-'.$label];
+        $arguments = ['ticket_id' => (int) $ticket, 'tags' => json_decode($namesJson, true, 512, JSON_THROW_ON_ERROR), 'action' => $action, 'create_missing' => '1' === $create, 'idempotency_key' => 'tag-race-'.basename($directory).'-'.$label.'-m'];
         $result = $tools->setTicketTags($arguments);
         $replay = $tools->setTicketTags($arguments);
         if (!$replay['replayed'] || $result['tags'] !== $replay['tags']) { throw new \RuntimeException('Concurrent mutation retry did not replay its result.'); }
@@ -109,6 +109,18 @@ foreach (['alpha', 'beta', 'gamma', 'delta', 'anchor'] as $name) {
 $race = static function (array $operations, string $lockTable) {
     $directory = sys_get_temp_dir().'/mcp-tags-'.bin2hex(random_bytes(6)); mkdir($directory);
     $processes = []; $pipes = [];
+    // Place each missing operation key in its own index gap. MariaDB's default
+    // REPEATABLE READ otherwise serializes absent-key idempotency lookups before
+    // both workers can reach the tag lock that this barrier is meant to exercise.
+    foreach (array_keys($operations) as $index) {
+        foreach (['a', 'z'] as $boundary) {
+            \DB::table('mcpserver_idempotency')->insert([
+                'token_id' => 1, 'tool' => 'freescout_set_ticket_tags',
+                'idempotency_key' => 'tag-race-'.basename($directory).'-'.$index.'-'.$boundary,
+                'request_hash' => str_repeat('0', 64), 'response_json' => '{}',
+            ]);
+        }
+    }
     // Hold the relevant row until both independent PHP/DB connections are ready.
     \DB::beginTransaction();
     \DB::table($lockTable)->where('id', 1)->lockForUpdate()->first();
