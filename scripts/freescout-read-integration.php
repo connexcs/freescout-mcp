@@ -144,7 +144,7 @@ if (null === $repository->ticket($ticketA) || null !== $repository->ticket($tick
     throw new \RuntimeException('Direct ticket authorization failed.');
 }
 foreach ([$ticketB, 999999] as $inaccessibleId) {
-    foreach (['getTicket', 'getTicketContext', 'getTicketThreads'] as $method) {
+    foreach (['getTicket', 'getTicketContext', 'getTicketThreads', 'analyzeTicket'] as $method) {
         try {
             $readTools->{$method}(['ticket_id' => $inaccessibleId]);
             throw new \RuntimeException('Ticket enumeration probe was allowed.');
@@ -154,6 +154,12 @@ foreach ([$ticketB, 999999] as $inaccessibleId) {
             }
         }
     }
+}
+$analysisThread = \DB::table('threads')->insertGetId(['conversation_id' => $ticketA, 'type' => \App\Thread::TYPE_CUSTOMER, 'state' => \App\Thread::STATE_PUBLISHED, 'created_by_customer_id' => $customerA, 'source_via' => \App\Thread::PERSON_CUSTOMER, 'body' => '<div>Could you add export?<br style="mso-special-character:line-break">Error: cannot export</div>']);
+\DB::table('threads')->insert(['conversation_id' => $ticketA, 'type' => \App\Thread::TYPE_NOTE, 'state' => \App\Thread::STATE_DRAFT, 'body' => 'ANALYSIS-UNPUBLISHED-SECRET: bug']);
+$analysis = $readTools->analyzeTicket(['ticket_id' => $ticketA]);
+if ('feature_request' !== $analysis['classification']['label'] || $analysisThread !== $analysis['issue_description']['thread_id'] || str_contains(json_encode($analysis), 'ANALYSIS-UNPUBLISHED-SECRET') || 1 !== $analysis['coverage']['threads_analyzed']) {
+    throw new \RuntimeException('Analysis provenance, published-only retrieval, or mailbox isolation failed.');
 }
 $secretSearch = $repository->searchTickets('Secret', [], 25, null);
 if ([] !== $secretSearch['items'] || null !== $secretSearch['next_cursor']) {
