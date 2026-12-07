@@ -58,6 +58,34 @@ The following tools appear only when the `knowledgebase` module is active and th
 
 The Knowledge Base integration is optional. It has no separate installation switch and does not make the MCP module depend on the Knowledge Base module. If schema compatibility or mailbox ownership cannot be proven, all four tools remain absent. Activating or deactivating Knowledge Base changes the private user-specific catalogue after its cache hint expires or the client reconnects.
 
+### Search filters and pagination
+
+`freescout_search_tickets` supports `created_since` and `updated_since` as inclusive
+ISO timestamps with seconds and a timezone (for example `2026-12-01T09:00:00Z`), or
+positive integer durations such as `7d`, `24h`, and `30m`. Both relative filters are
+evaluated against the same instant at service entry in UTC, with second precision.
+Use absolute timestamps to freeze the boundary across pagination requests.
+
+`assignee` accepts `any`, `unassigned`, or `user`; `user` requires `assignee_id`.
+An existing `assignee_id` without a mode continues to select that user. Other modes
+cannot be combined with an ID. `state` defaults to `published`; `deleted` explicitly
+selects deleted tickets, still subject to the native FreeScout view policy and mailbox
+and assigned-only restrictions. Draft conversations are excluded from search.
+
+`page` is one-based, uses `limit` as page size, and cannot be supplied with
+`cursor`. Offsets must fit a platform integer; there is no fixed page-count cap.
+Numbered responses add `page` and `next_page`; all responses retain
+`next_cursor`. No global counts are exposed. Both modes order by descending ticket ID
+and skip denied records before counting results, scanning until an authorized lookahead
+or exhaustion. For a stable dataset both enumerate every authorized match. New records
+can shift numbered pages; cursor traversal excludes newly inserted higher IDs. Changes
+to filters, authorization, or existing records can affect either mode between calls.
+
+Example: `{"query":"timeout","created_since":"7d","assignee":"unassigned","state":"published","page":1,"limit":20}`.
+The subject/body/customer search remains available and filters combine with AND.
+Design reference: [Very Good Plugins search implementation](https://github.com/verygoodplugins/mcp-freescout/blob/63f3226efe286841112e6d3a44e7875127178359/src/freescout-api.ts).
+This implementation uses native FreeScout queries rather than the reference REST API.
+
 ### Deterministic ticket analysis
 
 `freescout_analyze_ticket` is read-only and accepts `ticket_id`, `max_threads`

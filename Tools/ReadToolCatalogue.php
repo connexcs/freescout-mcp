@@ -28,6 +28,11 @@ final class ReadToolCatalogue
             'query' => ['type' => 'string', 'maxLength' => 200, 'description' => 'Optional text, email, subject, body, or ticket number query.'],
             'mailbox_id' => $this->integer('Optional mailbox filter.'), 'customer_id' => $this->integer('Optional customer filter.'), 'assignee_id' => $this->integer('Optional assignee filter.'),
             'status' => ['type' => 'string', 'enum' => ['active', 'pending', 'closed', 'spam']], 'limit' => $this->limit(), 'cursor' => $this->cursor(),
+            'assignee' => ['type' => 'string', 'enum' => ['any', 'unassigned', 'user'], 'description' => 'user requires assignee_id. Legacy assignee_id alone remains supported.'],
+            'state' => ['type' => 'string', 'enum' => ['published', 'deleted'], 'default' => 'published'],
+            'created_since' => ['type' => 'string', 'maxLength' => 64, 'description' => 'Inclusive ISO timestamp with timezone or positive duration: 7d, 24h, 30m.'],
+            'updated_since' => ['type' => 'string', 'maxLength' => 64, 'description' => 'Inclusive ISO timestamp with timezone or positive duration, evaluated at request start in UTC.'],
+            'page' => ['type' => 'integer', 'minimum' => 1, 'description' => 'One-based authorized result page; cannot be combined with cursor.'],
         ];
         if ($this->tools->tagsAvailable()) { $searchProperties['tag'] = ['type' => 'string', 'minLength' => 1, 'maxLength' => 191, 'description' => 'Optional exact tag-name filter.']; }
         $this->add($builder, 'freescout_search_tickets', 'Search tickets', 'Search only tickets visible to the authenticated FreeScout user.', [$this->tools, 'searchTickets'], $this->schema($searchProperties));
