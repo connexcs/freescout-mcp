@@ -99,6 +99,20 @@ final class UpgradeStatus
         } finally { flock($guard, LOCK_UN); fclose($guard); }
     }
 
+    /** An enqueue acknowledgement can fail after delivery; never cancel a claimed job. */
+    public function failQueuedDispatch(string $id, string $message): bool
+    {
+        $guard = $this->guard();
+        if ($guard === null) { throw new UpgradeException('Cannot lock the upgrade status.'); }
+        try {
+            $current = $this->read();
+            if ('' === $id || $current['job_id'] !== $id || 'queued' !== $current['state']) { return false; }
+            $current['state'] = 'failed'; $current['since'] = time(); $current['message'] = $message;
+            $this->persist($current);
+            return true;
+        } finally { flock($guard, LOCK_UN); fclose($guard); }
+    }
+
     /** Only the owning worker may report an aborted running delivery. */
     public function failAborted(string $id, int $workerPid, string $message): bool
     {

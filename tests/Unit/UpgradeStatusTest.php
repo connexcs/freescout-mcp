@@ -94,6 +94,21 @@ final class UpgradeStatusTest extends TestCase
         self::assertTrue($this->status->claim($id, null, 222));
     }
 
+    public function testEnqueueFailureCannotCancelAClaimedOrReplacementRequest(): void
+    {
+        $this->status->tryQueue('Ann'); $id = $this->status->queuedId();
+        self::assertTrue($this->status->claim($id));
+        self::assertFalse($this->status->failQueuedDispatch($id, 'acknowledgement failed'));
+        self::assertSame('running', $this->status->read()['state']);
+        self::assertTrue($this->status->isBusy());
+        $this->status->forJob($id)->succeeded('1.1.0', '1.2.0');
+        $this->status->tryQueue('Bob'); $replacement = $this->status->queuedId();
+        self::assertFalse($this->status->failQueuedDispatch($id, 'late failure'));
+        self::assertSame('queued', $this->status->read()['state']);
+        self::assertTrue($this->status->failQueuedDispatch($replacement, 'not delivered'));
+        self::assertSame('failed', $this->status->read()['state']);
+    }
+
     public function testPersistenceFailureRejectsQueueing(): void
     {
         mkdir($this->dir.'/occupied');
