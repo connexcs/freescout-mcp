@@ -40,8 +40,10 @@ final class UpgradeStatusTest extends TestCase
         $this->status->running(1003);
         self::assertFalse($this->status->tryQueue('Bob', 1004), 'while running');
 
-        self::assertFalse($this->status->isBusy(1000 + UpgradeStatus::STALE_AFTER_SECONDS + 1), 'a killed worker must not block forever');
-        self::assertTrue($this->status->tryQueue('Bob', 1000 + UpgradeStatus::STALE_AFTER_SECONDS + 1));
+        // Staleness counts from the last write (running() at 1003), not from the first request.
+        self::assertTrue($this->status->isBusy(1003 + UpgradeStatus::STALE_AFTER_SECONDS - 1));
+        self::assertFalse($this->status->isBusy(1003 + UpgradeStatus::STALE_AFTER_SECONDS), 'a killed worker must not block forever');
+        self::assertTrue($this->status->tryQueue('Bob', 1003 + UpgradeStatus::STALE_AFTER_SECONDS));
     }
 
     public function testSuccessAndFailureEndTheBusyState(): void
