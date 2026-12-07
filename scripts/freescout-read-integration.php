@@ -336,6 +336,21 @@ if (1 !== \DB::table('tags')->whereIn('name', ['Ömega', 'öMEGA'])->count()) { 
 $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['Σ', 'ς'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'unicode-fold-001']);
 $mutationTools->setTicketTags(['ticket_id' => $ticketLimited, 'tags' => ['σ'], 'action' => 'add', 'create_missing' => true, 'idempotency_key' => 'unicode-fold-002']);
 if (1 !== \DB::table('tags')->whereIn('name', ['Σ', 'ς', 'σ'])->count()) { throw new \RuntimeException('Unicode full case folding duplicated a tag.'); }
+// Legacy case-sensitive catalogues may already contain equivalent global rows.
+$legacyLower = \DB::table('tags')->insertGetId(['name' => 'Legacy Straße', 'counter' => 0]);
+$legacyUpper = \DB::table('tags')->insertGetId(['name' => 'LEGACY STRASSE', 'counter' => 1]);
+\DB::table('conversation_tag')->insert(['conversation_id' => $ticketA, 'tag_id' => $legacyUpper]);
+$mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['legacy strasse'], 'action' => 'add', 'idempotency_key' => 'legacy-fold-001']);
+if (\DB::table('conversation_tag')->where('conversation_id', $ticketA)->where('tag_id', $legacyLower)->exists()) { throw new \RuntimeException('Add attached a global equivalent instead of reusing the assigned variant.'); }
+\DB::table('conversation_tag')->insert(['conversation_id' => $ticketA, 'tag_id' => $legacyLower]);
+\DB::table('tags')->where('id', $legacyLower)->update(['counter' => 1]);
+$legacyReplacement = $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['LEGACY STRASSE'], 'action' => 'replace', 'idempotency_key' => 'legacy-fold-003']);
+if ([$legacyLower] !== array_column($legacyReplacement['tags'], 'id')) { throw new \RuntimeException('Replace did not retain the lowest-ID assigned equivalent.'); }
+\DB::table('conversation_tag')->insert(['conversation_id' => $ticketA, 'tag_id' => $legacyUpper]);
+\DB::table('tags')->where('id', $legacyUpper)->update(['counter' => 1]);
+$mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => ['legacy strasse'], 'action' => 'remove', 'idempotency_key' => 'legacy-fold-002']);
+if (\DB::table('conversation_tag')->where('conversation_id', $ticketA)->whereIn('tag_id', [$legacyLower, $legacyUpper])->exists()) { throw new \RuntimeException('Removal left an assigned case-fold equivalent behind.'); }
+if (0 !== (int) \DB::table('tags')->whereIn('id', [$legacyLower, $legacyUpper])->sum('counter')) { throw new \RuntimeException('Legacy equivalent removal left incorrect counters.'); }
 $setUser($userA);
 $cleared = $mutationTools->setTicketTags(['ticket_id' => $ticketA, 'tags' => [], 'idempotency_key' => 'tag-integration-008']);
 if ([] !== $cleared['tags']) { throw new \RuntimeException('Empty replacement did not clear tags.'); }

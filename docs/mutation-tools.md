@@ -155,3 +155,8 @@ one repository entry into its fresh transaction; that permission is consumed bef
 reads and hooks, and cleared on completion or failure. Other mutation tools retain
 their existing transaction behavior. Tag-name keys use full Unicode case folding,
 including Greek sigma variants and multi-character folds such as `ß` to `ss`.
+
+If a legacy catalogue contains several tags with the same folded name, add reuses
+an assigned equivalent instead of attaching another global row. Replace retains
+the lowest-ID assigned equivalent for each requested name; remove detaches every
+assigned equivalent. No global rows are renamed or deleted.

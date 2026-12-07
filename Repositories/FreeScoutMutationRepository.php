@@ -331,12 +331,23 @@ final class FreeScoutMutationRepository implements MutationRepository
             // Every MCP tag edit locks the conversation before reading its current assignments.
             $conversation = $this->authorizedConversation($ticketId);
             if (!$this->tagsAvailable()) { throw new ToolCallException('Tags module is unavailable.'); }
-            $existingTags = 'remove' === $action ? $this->assignedTagsByNormalizedName((int) $conversation->id, $normalized) : $this->tagsByNormalizedName($normalized);
+            $assignedTags = $this->assignedTagsByNormalizedName((int) $conversation->id, $normalized);
+            $unassignedNames = array_values(array_filter($normalized, function ($name) use ($assignedTags) {
+                return !isset($assignedTags[\Modules\McpServer\Support\TagEdit::key($name)]);
+            }));
+            $existingTags = 'remove' === $action || !$unassignedNames ? [] : $this->tagsByNormalizedName($unassignedNames);
             $tagIds = [];
             foreach ($normalized as $name) {
-                $existing = $existingTags[\Modules\McpServer\Support\TagEdit::key($name)] ?? null;
+                $key = \Modules\McpServer\Support\TagEdit::key($name);
+                $assigned = $assignedTags[$key] ?? [];
+                if ('remove' === $action) {
+                    // Legacy case-sensitive catalogues can contain several equivalent rows.
+                    foreach ($assigned as $tag) { $tagIds[] = (int) $tag->id; }
+                    continue;
+                }
+                // Preserve an existing assignment before choosing a global equivalent.
+                $existing = $assigned[0] ?? $existingTags[$key] ?? null;
                 if (!$existing) {
-                    if ('remove' === $action) { continue; }
                     if (!$createMissing) { throw new ToolCallException('Unknown tag: '.$name.'.'); }
                     $attributes = ['name' => $name];
                     if (\Schema::hasColumn('tags', 'counter')) { $attributes['counter'] = 0; }
@@ -346,7 +357,6 @@ final class FreeScoutMutationRepository implements MutationRepository
                     $tagIds[] = (int) \DB::table('tags')->insertGetId($attributes);
                 } else {
                     if (!$this->tagVisibleToUser((int) $existing->id)) {
-                        if ('remove' === $action) { continue; }
                         throw new ToolCallException('Unknown tag: '.$name.'.');
                     }
                     $tagIds[] = (int) $existing->id;
@@ -381,7 +391,7 @@ final class FreeScoutMutationRepository implements MutationRepository
         });
     }
 
-    /** Removal only needs the target's assignments; absent names never scan the global catalogue. */
+    /** All assigned equivalents, ordered by ID; removal must not leave legacy variants. */
     private function assignedTagsByNormalizedName(int $ticketId, array $names): array
     {
         $wanted = [];
@@ -393,7 +403,7 @@ final class FreeScoutMutationRepository implements MutationRepository
                 ->orderBy('tags.id')->limit(200)->get(['tags.id', 'tags.name']);
             foreach ($rows as $row) {
                 $key = \Modules\McpServer\Support\TagEdit::key((string) $row->name);
-                if (isset($wanted[$key])) { $found[$key] = $row; unset($wanted[$key]); }
+                if (isset($wanted[$key])) { $found[$key][] = $row; }
                 $after = (int) $row->id;
             }
             if (count($rows) < 200) { break; }
