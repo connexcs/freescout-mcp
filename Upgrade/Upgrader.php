@@ -22,6 +22,7 @@ final class Upgrader
     private $artisan;
     private $php;
     private $keepBackups;
+    private $activeLock;
 
     public function __construct(
         ReleaseSource $releases,
@@ -86,6 +87,9 @@ final class Upgrader
 
         $lock = new UpgradeLock($this->lockPath);
         $lock->acquire();
+        $this->activeLock = $lock->handle();
+        if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle($this->activeLock); }
+        $retainChildLock = false;
         $preserveWork = false;
         $jobDir = $this->workDir.'/'.date('YmdHis').'-'.bin2hex(random_bytes(4));
 
@@ -117,12 +121,12 @@ final class Upgrader
 
             // Probe the real host/filesystem before recording intent or touching live files.
             mkdir($jobDir.'/probe-a'); mkdir($jobDir.'/probe-b');
-            DirectoryExchange::swap($jobDir.'/probe-a', $jobDir.'/probe-b');
+            DirectoryExchange::swap($jobDir.'/probe-a', $jobDir.'/probe-b', $this->activeLock);
             $state = ['module' => $this->moduleDir, 'staged' => $staged, 'backup' => $backup, 'from' => $installed, 'to' => $release->version, 'phase' => 'prepared'];
             $this->writeJournal($state);
             $lock->setPhase('swap');
             try {
-                DirectoryExchange::swap($this->moduleDir, $staged);
+                DirectoryExchange::swap($this->moduleDir, $staged, $this->activeLock);
                 $log('Swapped Modules/McpServer to '.$release->version.'.');
                 $state['phase'] = 'migration_pending'; $this->writeJournal($state);
                 $this->artisan(['migrate', '--force'], 300);
@@ -132,6 +136,7 @@ final class Upgrader
                 $log('Cache cleared.');
             } catch (\Throwable $e) {
                 if ($e instanceof UnstoppedProcessException) {
+                    $retainChildLock = true;
                     $state['pid'] = $e->pid;
                     $state['uncertain_child'] = true;
                     $this->writeJournal($state);
@@ -150,7 +155,9 @@ final class Upgrader
 
             return ['from' => $installed, 'to' => $release->version, 'backup' => $backup];
         } finally {
-            $lock->release();
+            $lock->release(!$retainChildLock);
+            $this->activeLock = null;
+            if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle(null); }
             if (!$preserveWork && !is_file($this->lockPath.'.journal')) { $this->removeTree($jobDir, $this->workDir); }
         }
     }
@@ -161,10 +168,15 @@ final class Upgrader
         $this->preflight();
         $lock = new UpgradeLock($this->lockPath);
         $lock->acquire();
+        $this->activeLock = $lock->handle();
+        if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle($this->activeLock); }
         try {
             $this->recoverInterruptedSwap($confirmedChildrenStopped);
             $this->artisan(['freescout:clear-cache'], 120);
-        } finally { $lock->release(); }
+        } finally {
+            $lock->release(); $this->activeLock = null;
+            if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle(null); }
+        }
     }
 
     private function preflight(): void
@@ -250,7 +262,7 @@ final class Upgrader
         $liveVersion = $this->installedVersion();
         $manifest = json_decode((string) file_get_contents($staged.'/module.json'), true);
         if ($liveVersion === $state['to'] && ($manifest['version'] ?? '') === $state['from']) {
-            DirectoryExchange::swap($this->moduleDir, $staged);
+            DirectoryExchange::swap($this->moduleDir, $staged, $this->activeLock);
         } elseif ($liveVersion !== $state['from'] || ($manifest['version'] ?? '') !== $state['to']) {
             throw new UpgradeException('Recovery versions do not match; operator recovery is required.');
         }

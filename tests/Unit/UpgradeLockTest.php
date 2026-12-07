@@ -40,6 +40,21 @@ final class UpgradeLockTest extends TestCase
         self::assertFileExists($this->dir.'/lock');
     }
 
+    public function testInheritedDescriptorKeepsTheLockAfterParentClosesWithoutUnlocking(): void
+    {
+        $path = $this->dir.'/lock';
+        $lock = new UpgradeLock($path); $lock->acquire();
+        $process = proc_open(['python3', '-I', '-c', 'import time; time.sleep(0.5)'], [3 => $lock->handle()], $pipes);
+        self::assertIsResource($process);
+        $lock->release(false);
+        try {
+            (new UpgradeLock($path))->acquire();
+            self::fail('Child must retain the exclusive lock.');
+        } catch (UpgradeException $exception) { self::assertStringContainsString('already running', $exception->getMessage()); }
+        self::assertSame(0, proc_close($process));
+        $next = new UpgradeLock($path); $next->acquire(); $next->release();
+    }
+
     public function testIsSwappingOnlyInTheSwapPhaseWhileHeld(): void
     {
         $path = $this->dir.'/lock';

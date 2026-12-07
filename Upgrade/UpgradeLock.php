@@ -58,14 +58,19 @@ final class UpgradeLock
         }
     }
 
-    public function release(): void
+    /** @internal Inherit this descriptor into upgrade helpers to survive worker death. */
+    public function handle() { return $this->handle; }
+
+    public function release(bool $unlock = true): void
     {
         if (!is_resource($this->handle)) {
             return;
         }
 
-        @unlink($this->path.'.phase');
-        flock($this->handle, LOCK_UN);
+        if ($unlock) {
+            @unlink($this->path.'.phase');
+            flock($this->handle, LOCK_UN);
+        }
         fclose($this->handle);
         $this->handle = null;
         // Keep the stable lock inode so waiters cannot acquire different files.

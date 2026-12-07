@@ -86,9 +86,9 @@ php artisan mcpserver:upgrade --check   # report installed and latest version on
 php artisan mcpserver:upgrade           # show release notes, ask, then upgrade
 ```
 
-The command takes the latest non-draft, non-prerelease GitHub Release of `connexcs/freescout-mcp`, downloads `McpServer-<version>.zip` over HTTPS from GitHub only, verifies its published SHA-256 file, rejects archives with unsafe paths, links, a different module alias or a version that does not match the release, then swaps the directory, runs `php artisan migrate --force` and `php artisan freescout:clear-cache` in fresh processes, and restores the previous directory if either fails. The previous module is kept in `storage/app/mcpserver/backups` (the newest three). The database is not backed up or rolled back by the command: take a database backup first, as in the manual steps above.
+The command takes the latest non-draft, non-prerelease GitHub Release of `connexcs/freescout-mcp`, downloads `McpServer-<version>.zip` over HTTPS from GitHub only, verifies its published SHA-256 file, rejects archives with unsafe paths, links, a different module alias or a version that does not match the release, then swaps the directory, runs `php artisan migrate --force` and `php artisan freescout:clear-cache` in fresh processes, and journals recovery. Failures before a successful migration restore old code; after migration succeeds, recovery keeps new code and completes cache clearing and archival. The previous module is kept in `storage/app/mcpserver/backups` (the newest three). The database is not backed up or rolled back by the command: take a database backup first, as in the manual steps above.
 
-Requirements: the PHP `curl` and `zip` extensions, `proc_open` not listed in `disable_functions`, and write access to `Modules/`. If `proc_terminate` is also disabled (common on shared hosting), a hung `artisan` step cannot be killed after its timeout, the journal and new tree are retained for operator recovery; rollback never starts while that child may still be running. The endpoint answers `503` with `Retry-After` while an upgrade journal exists, including when interrupted recovery is needed. The checksum proves the download matches the published file; it does not protect against a compromised repository, so the trust anchor is the `connexcs/freescout-mcp` GitHub repository.
+Requirements: the PHP `curl` and `zip` extensions, `proc_open` not listed in `disable_functions`, and write access to `Modules/`. If `posix_kill` is disabled or process-group termination fails, the journal and new tree are retained for operator recovery; rollback never starts while that child may still be running. The endpoint answers `503` with `Retry-After` while an upgrade journal exists, including when interrupted recovery is needed. The checksum proves the download matches the published file; it does not protect against a compromised repository, so the trust anchor is the `connexcs/freescout-mcp` GitHub repository.
 
 Migrations preserve existing personal tokens, OAuth connections, idempotency rows, and audit rows. Never roll back only the database migrations while running newer module code. For a rollback, restore both the previous module directory and its matching database backup.
 
@@ -123,3 +123,9 @@ then `--recover --confirm-children-stopped`. A recorded PID that still exists bl
 recovery even with confirmation. If database compatibility is uncertain, restore
 matching code and database backups manually. `--check` only needs curl; `--recover`
 does not require curl or zip. Normal upgrades need all documented prerequisites.
+
+Upgrade subprocesses inherit the exclusive deployment lock descriptor. A worker
+crash therefore cannot release the lock while its helper or artisan child is still
+running. Artisan runs in a private session; timeouts signal its entire process group.
+If termination cannot be confirmed, the parent closes its descriptor without
+unlocking the child's copy, retains the journal, and requires operator recovery.
