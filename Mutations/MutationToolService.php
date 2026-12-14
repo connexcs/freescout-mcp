@@ -102,9 +102,12 @@ final class MutationToolService
     {
         $tool = 'freescout_create_ticket';
         return $this->validated($tool, $arguments, function () use ($tool, $arguments) {
-            if (($arguments['confirm_send'] ?? null) !== true) {
+            $draft = $arguments['draft'] ?? false;
+            if (!is_bool($draft)) { throw new ToolCallException('draft must be a boolean.'); }
+            if (!$draft && ($arguments['confirm_send'] ?? null) !== true) {
                 throw new ToolCallException('confirm_send must be true because creating a ticket schedules the initial customer-visible message for delivery.');
             }
+            if ($draft && array_key_exists('confirm_send', $arguments)) { throw new ToolCallException('confirm_send cannot be used when draft is true.'); }
             $mailboxId = $this->id($arguments, 'mailbox_id');
             $subject = $this->shortString($arguments, 'subject', 998);
             $body = $this->body($arguments);
@@ -123,8 +126,8 @@ final class MutationToolService
                 $assignee = (int) $assignee;
             }
             $status = isset($arguments['status']) ? $this->customerVisibleStatus($arguments['status']) : null;
-            return $this->executor->execute($tool, 'mailbox', $mailboxId, $key, $arguments, ['body_length' => mb_strlen($body), 'subject_length' => mb_strlen($subject), 'has_customer_id' => null !== $customerId, 'has_customer_email' => null !== $customerEmail, 'assignee_id' => $assignee, 'status' => $status, 'externally_visible' => true, 'confirm_send' => true], function () use ($mailboxId, $subject, $customerId, $customerEmail, $body, $assignee, $status) {
-                return $this->repository->createTicket($mailboxId, $subject, $customerId, $customerEmail, $body, $assignee, $status);
+            return $this->executor->execute($tool, 'mailbox', $mailboxId, $key, $arguments, ['body_length' => mb_strlen($body), 'subject_length' => mb_strlen($subject), 'has_customer_id' => null !== $customerId, 'has_customer_email' => null !== $customerEmail, 'assignee_id' => $assignee, 'status' => $status, 'externally_visible' => !$draft, 'confirm_send' => !$draft, 'draft' => $draft], function () use ($mailboxId, $subject, $customerId, $customerEmail, $body, $assignee, $status, $draft) {
+                return $this->repository->createTicket($mailboxId, $subject, $customerId, $customerEmail, $body, $assignee, $status, $draft);
             });
         }, 'mailbox_id', 'mailbox');
     }

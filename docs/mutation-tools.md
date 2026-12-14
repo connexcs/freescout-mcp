@@ -16,18 +16,18 @@ An administrator must also enable **Manage → Settings → MCP Server → Write
 | `freescout_update_ticket` | Changes status and/or assignee, creating FreeScout's normal line-item threads and events. `-1` unassigns. |
 | `freescout_create_draft_reply` | Creates an unpublished reply draft and adds it to the Drafts folder. It never sends mail. |
 | `freescout_send_reply` | Creates a published customer-visible reply and schedules FreeScout's normal delivery workflow. `confirm_send: true` is mandatory on every call. |
-| `freescout_create_ticket` | Creates a new email conversation with a published initial message and schedules FreeScout's normal delivery workflow. `confirm_send: true` is mandatory. |
+| `freescout_create_ticket` | Creates a new email conversation with a published initial message and schedules FreeScout's normal delivery workflow (`confirm_send: true`), or saves the initial message as an unsent draft (`draft: true`). |
 | `freescout_set_ticket_tags` | Replaces the complete tag set on a ticket when the FreeScout Tags module/schema is available. Only existing tag names are accepted. |
 
 Bodies are accepted as plain text, escaped before storage, and limited to 100,000 characters. CC/BCC lists accept at most 50 validated addresses each. The assignee must be available to the ticket's mailbox.
 
-`freescout_create_ticket` accepts either `customer_id`, `customer_email`, or both. If only an email is supplied, the existing FreeScout customer is reused when found and otherwise a customer may be created. Ticket creation and reply sending are intentionally distinct from draft creation because they cause customer-visible delivery to be scheduled.
+`freescout_create_ticket` accepts either `customer_id`, `customer_email`, or both. If only an email is supplied, the existing FreeScout customer is reused when found and otherwise a customer may be created. Use `draft: true` to add the new ticket's initial message to FreeScout's Drafts folder without scheduling delivery; `confirm_send` must be omitted in that mode. Otherwise, `confirm_send: true` is required.
 
 Every mutation call requires an `idempotency_key` of 8–128 safe characters. Retrying the same tool, token, key, and arguments returns the original result with `replayed: true`. Reusing a key with different arguments is rejected. The stored request fingerprint is keyed with the module token pepper; message content is not stored in the idempotency row.
 
 ## Customer-visible confirmation and delivery state
 
-`freescout_send_reply` and `freescout_create_ticket` require the literal boolean `confirm_send: true` on each call. There is no implicit conversion from a draft to a sent reply, and `freescout_create_draft_reply` continues to guarantee that it does not send mail.
+`freescout_send_reply` and non-draft `freescout_create_ticket` require the literal boolean `confirm_send: true` on each call. There is no implicit conversion from a draft to a sent reply, and draft operations guarantee that they do not schedule mail.
 
 Customer-visible operations create the published thread with the selected conversation recipient before invoking FreeScout's standard user-reply/user-created-conversation events and undo/background-action delivery flow. A successful MCP response contains `delivery_state: scheduled` and `sent: false`. This means the conversation/thread mutation was committed and FreeScout delivery was scheduled; it does **not** claim that the downstream mail transport has already delivered the message.
 

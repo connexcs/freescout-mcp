@@ -23,7 +23,7 @@ interface MutationRepository
     public function sendReply(int $ticketId, string $body, array $cc, array $bcc, ?string $status): array;
 
     /** @return array<string, mixed> */
-    public function createTicket(int $mailboxId, string $subject, ?int $customerId, ?string $customerEmail, string $body, ?int $assigneeId, ?string $status): array;
+    public function createTicket(int $mailboxId, string $subject, ?int $customerId, ?string $customerEmail, string $body, ?int $assigneeId, ?string $status, bool $draft = false): array;
 
     public function tagsAvailable(): bool;
 

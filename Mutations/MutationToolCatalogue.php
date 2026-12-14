@@ -72,7 +72,7 @@ final class MutationToolCatalogue
             ], 'required' => ['ticket_id', 'body', 'confirm_send', 'idempotency_key'], 'additionalProperties' => false,
         ], true);
 
-        $this->add($builder, 'freescout_create_ticket', 'Create ticket', 'Create a new email ticket and schedule its initial customer-visible message. confirm_send=true is mandatory.', [$this->tools, 'createTicket'], [
+        $this->add($builder, 'freescout_create_ticket', 'Create ticket', 'Create a new email ticket. Set draft=true to save the initial message without sending; otherwise confirm_send=true is mandatory.', [$this->tools, 'createTicket'], [
             'type' => 'object', 'properties' => [
                 'mailbox_id' => ['type' => 'integer', 'minimum' => 1],
                 'subject' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 998],
@@ -81,10 +81,11 @@ final class MutationToolCatalogue
                 'body' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 100000],
                 'assignee_id' => ['type' => 'integer', 'minimum' => -1, 'not' => ['const' => 0]],
                 'status' => ['type' => 'string', 'enum' => ['active', 'pending', 'closed']],
+                'draft' => ['type' => 'boolean', 'default' => false, 'description' => 'Save the initial message as an unsent draft.'],
                 'confirm_send' => ['type' => 'boolean', 'const' => true],
                 'idempotency_key' => $idempotency,
-            ], 'required' => ['mailbox_id', 'subject', 'body', 'confirm_send', 'idempotency_key'],
-            'anyOf' => [['required' => ['customer_id']], ['required' => ['customer_email']]], 'additionalProperties' => false,
+            ], 'required' => ['mailbox_id', 'subject', 'body', 'idempotency_key'],
+            'allOf' => [['anyOf' => [['required' => ['customer_id']], ['required' => ['customer_email']]]], ['anyOf' => [['required' => ['confirm_send']], ['properties' => ['draft' => ['const' => true]], 'required' => ['draft']]]]], 'additionalProperties' => false,
         ], true);
 
         if ($this->tools->tagsAvailable()) {

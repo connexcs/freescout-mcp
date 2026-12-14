@@ -203,7 +203,7 @@ final class FreeScoutMutationRepository implements MutationRepository
         ];
     }
 
-    public function createTicket(int $mailboxId, string $subject, ?int $customerId, ?string $customerEmail, string $body, ?int $assigneeId, ?string $status): array
+    public function createTicket(int $mailboxId, string $subject, ?int $customerId, ?string $customerEmail, string $body, ?int $assigneeId, ?string $status, bool $draft = false): array
     {
         $mailbox = Mailbox::find($mailboxId);
         if (null === $mailbox || !$this->user()->can('view', $mailbox)) {
@@ -260,10 +260,12 @@ final class FreeScoutMutationRepository implements MutationRepository
         $conversation->source_via = Conversation::PERSON_USER;
         $conversation->source_type = Conversation::SOURCE_TYPE_WEB;
         $conversation->created_by_user_id = $this->user()->id;
-        $conversation->last_reply_at = $now;
-        $conversation->last_reply_from = Conversation::PERSON_USER;
-        $conversation->user_updated_at = $now;
-        $conversation->setPreview($this->plainTextHtml($body));
+        if (!$draft) {
+            $conversation->last_reply_at = $now;
+            $conversation->last_reply_from = Conversation::PERSON_USER;
+            $conversation->user_updated_at = $now;
+            $conversation->setPreview($this->plainTextHtml($body));
+        }
         $conversation->updateFolder();
         $conversation->save();
 
@@ -272,7 +274,7 @@ final class FreeScoutMutationRepository implements MutationRepository
         $thread->type = Thread::TYPE_MESSAGE;
         $thread->source_via = Thread::PERSON_USER;
         $thread->source_type = Thread::SOURCE_TYPE_WEB;
-        $thread->state = Thread::STATE_PUBLISHED;
+        $thread->state = $draft ? Thread::STATE_DRAFT : Thread::STATE_PUBLISHED;
         $thread->first = true;
         $thread->customer_id = $customer->id;
         $thread->user_id = $conversation->user_id;
@@ -282,9 +284,15 @@ final class FreeScoutMutationRepository implements MutationRepository
         $thread->setTo($customerEmail);
         $thread->save();
 
-        $this->fireSendReplySaveHook($conversation, $body, [], [], $statusId, true);
-        $conversation->mailbox->updateFoldersCounters();
-        $this->scheduleCustomerVisibleDelivery($conversation, $thread, true);
+        if ($draft) {
+            if (!$conversation->addToFolder(Folder::TYPE_DRAFTS)) { throw new \RuntimeException('FreeScout Drafts folder is unavailable.'); }
+            $conversation->mailbox->updateFoldersCounters(Folder::TYPE_DRAFTS);
+            event(new \App\Events\UserCreatedThreadDraft($conversation, $thread));
+        } else {
+            $this->fireSendReplySaveHook($conversation, $body, [], [], $statusId, true);
+            $conversation->mailbox->updateFoldersCounters();
+            $this->scheduleCustomerVisibleDelivery($conversation, $thread, true);
+        }
         $conversation->refresh();
 
         return [
@@ -293,7 +301,8 @@ final class FreeScoutMutationRepository implements MutationRepository
             'thread_id' => (int) $thread->id,
             'created' => true,
             'sent' => false,
-            'delivery_state' => 'scheduled',
+            'state' => $draft ? 'draft' : 'published',
+            'delivery_state' => $draft ? 'not_scheduled' : 'scheduled',
             'status' => Conversation::$statuses[(int) $conversation->status] ?? (string) $conversation->status,
         ];
     }

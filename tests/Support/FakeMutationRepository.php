@@ -32,7 +32,7 @@ final class FakeMutationRepository implements MutationRepository
         return ['ticket_id' => $ticketId, 'thread_id' => 12, 'state' => 'published', 'sent' => false, 'delivery_state' => 'scheduled', 'status' => $status ?? 'pending'];
     }
 
-    public function createTicket(int $mailboxId, string $subject, ?int $customerId, ?string $customerEmail, string $body, ?int $assigneeId, ?string $status): array
+    public function createTicket(int $mailboxId, string $subject, ?int $customerId, ?string $customerEmail, string $body, ?int $assigneeId, ?string $status, bool $draft = false): array
     {
         $this->calls[] = ['create', $mailboxId, $subject, $customerId, $customerEmail, $body, $assigneeId, $status];
         return ['ticket_id' => 20, 'number' => 10020, 'thread_id' => 21, 'created' => true, 'sent' => false, 'delivery_state' => 'scheduled', 'status' => $status ?? 'pending'];
