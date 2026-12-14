@@ -17,13 +17,13 @@ interface MutationRepository
      * @param 'plain'|'markdown' $bodyFormat Plain text remains the default.
      * @return array<string, mixed> Unsent draft metadata.
      */
-    public function createDraftReply(int $ticketId, string $body, ?array $cc, ?array $bcc, ?array $to = null, string $bodyFormat = 'plain'): array;
+    public function createDraftReply(int $ticketId, string $body, ?array $cc, ?array $bcc, ?array $to = null, string $bodyFormat = 'plain', ?int $authorUserId = null): array;
 
     /** @param string[] $cc @param string[] $bcc @return array<string, mixed> */
     public function sendReply(int $ticketId, string $body, array $cc, array $bcc, ?string $status): array;
 
     /** @return array<string, mixed> */
-    public function createTicket(int $mailboxId, string $subject, ?int $customerId, ?string $customerEmail, string $body, ?int $assigneeId, ?string $status, bool $draft = false): array;
+    public function createTicket(int $mailboxId, string $subject, ?int $customerId, ?string $customerEmail, string $body, ?int $assigneeId, ?string $status, bool $draft = false, ?int $authorUserId = null): array;
 
     public function tagsAvailable(): bool;
 

@@ -21,7 +21,9 @@ An administrator must also enable **Manage → Settings → MCP Server → Write
 
 Bodies are accepted as plain text, escaped before storage, and limited to 100,000 characters. CC/BCC lists accept at most 50 validated addresses each. The assignee must be available to the ticket's mailbox.
 
-`freescout_create_ticket` accepts either `customer_id`, `customer_email`, or both. If only an email is supplied, the existing FreeScout customer is reused when found and otherwise a customer may be created. Use `draft: true` to add the new ticket's initial message to FreeScout's Drafts folder without scheduling delivery; `confirm_send` must be omitted in that mode. Otherwise, `confirm_send: true` is required.
+`freescout_create_ticket` accepts either `customer_id`, `customer_email`, or both. If only an email is supplied, the existing FreeScout customer is reused when found and otherwise a customer may be created. Use `draft: true` to add the new ticket's initial message to FreeScout's Drafts folder without scheduling delivery; `confirm_send` must be omitted in that mode. Otherwise, `confirm_send: true` is required. Draft mode returns the ticket and thread IDs with `state: "draft"` and `delivery_state: "not_scheduled"`.
+
+Both draft operations accept an optional `author_user_id`. Drafts default to the authenticated FreeScout user. An administrator can select another active agent who can access the mailbox and, for replies, the ticket. FreeScout uses the draft author to decide who can open and send the draft from the editor.
 
 Every mutation call requires an `idempotency_key` of 8–128 safe characters. Retrying the same tool, token, key, and arguments returns the original result with `replayed: true`. Reusing a key with different arguments is rejected. The stored request fingerprint is keyed with the module token pepper; message content is not stored in the idempotency row.
 
@@ -129,6 +131,8 @@ lists), or the last outbound values if the conversation field is unavailable. Em
 CC/BCC arrays clear them. TO must contain at least one address; explicit `to: []`
 and an unavailable inherited TO are rejected instead of silently readdressing a draft.
 Invalid inherited addresses require an explicit override.
+
+For a Markdown draft reply with no inherited recipient, provide at least one explicit `to` address. A missing recipient produces a tool validation error.
 
 Example: `{"ticket_id":7,"body":"**Summary**\n\n- First step","body_format":"markdown","to":["customer@example.test"],"cc":[],"idempotency_key":"draft-format-001"}`.
 Drafts retain user attribution and update permission checks. They stay in draft state;

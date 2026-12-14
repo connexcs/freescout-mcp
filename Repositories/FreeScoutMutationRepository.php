@@ -7,6 +7,7 @@ use App\Customer;
 use App\Folder;
 use App\Mailbox;
 use App\Thread;
+use App\User;
 use Mcp\Exception\ToolCallException;
 use Modules\McpServer\Contracts\MutationRepository;
 use Modules\McpServer\Security\McpRequestContext;
@@ -79,16 +80,23 @@ final class FreeScoutMutationRepository implements MutationRepository
         ];
     }
 
-    public function createDraftReply(int $ticketId, string $body, ?array $cc, ?array $bcc, ?array $to = null, string $bodyFormat = 'plain'): array
+    public function createDraftReply(int $ticketId, string $body, ?array $cc, ?array $bcc, ?array $to = null, string $bodyFormat = 'plain', ?int $authorUserId = null): array
     {
         $conversation = $this->authorizedConversation($ticketId);
-        $user = $this->user();
+        $user = $this->draftAuthor($authorUserId, $conversation->mailbox);
+        if (!$user->can('update', $conversation)) {
+            throw new ToolCallException('Draft author cannot access this ticket.');
+        }
         $outbound = Thread::where('conversation_id', $ticketId)->where('state', Thread::STATE_PUBLISHED)
             ->where('type', Thread::TYPE_MESSAGE)->where('source_via', Thread::PERSON_USER)
             ->whereNotNull('to')->where('to', '!=', '[]')->where('to', '!=', '')
             ->orderBy('id', 'desc')->first();
+        $inheritedTo = $outbound ? $outbound->getToArray() : (trim((string) $conversation->customer_email) !== '' ? [$conversation->customer_email] : []);
+        if ('markdown' === $bodyFormat && !($to ?? $inheritedTo)) {
+            throw new ToolCallException('Markdown drafts require a recipient. Provide at least one address in to.');
+        }
         $recipients = \Modules\McpServer\Support\DraftRecipients::resolve($to, $cc, $bcc, [
-            'to' => $outbound ? $outbound->getToArray() : (trim((string) $conversation->customer_email) !== '' ? [$conversation->customer_email] : []),
+            'to' => $inheritedTo,
             'cc' => \Schema::hasColumn('conversations', 'cc') ? $conversation->getCcArray() : ($outbound ? $outbound->getCcArray() : []),
             'bcc' => \Schema::hasColumn('conversations', 'bcc') ? $conversation->getBccArray() : ($outbound ? $outbound->getBccArray() : []),
         ]);
@@ -203,13 +211,14 @@ final class FreeScoutMutationRepository implements MutationRepository
         ];
     }
 
-    public function createTicket(int $mailboxId, string $subject, ?int $customerId, ?string $customerEmail, string $body, ?int $assigneeId, ?string $status, bool $draft = false): array
+    public function createTicket(int $mailboxId, string $subject, ?int $customerId, ?string $customerEmail, string $body, ?int $assigneeId, ?string $status, bool $draft = false, ?int $authorUserId = null): array
     {
         $mailbox = Mailbox::find($mailboxId);
         if (null === $mailbox || !$this->user()->can('view', $mailbox)) {
             throw new ToolCallException('Mailbox not found.');
         }
 
+        $author = $draft ? $this->draftAuthor($authorUserId, $mailbox) : $this->user();
         $customer = null;
         if (null !== $customerId) {
             $customer = $this->authorizedCustomer($customerId);
@@ -252,14 +261,14 @@ final class FreeScoutMutationRepository implements MutationRepository
         $conversation->customer_email = $customerEmail;
         $conversation->user_id = (null === $assigneeId || -1 === $assigneeId) ? null : $assigneeId;
         $conversation->status = $statusId;
-        if (Conversation::STATUS_CLOSED === $statusId) {
+        if (!$draft && Conversation::STATUS_CLOSED === $statusId) {
             $conversation->closed_by_user_id = $this->user()->id;
             $conversation->closed_at = $now;
         }
-        $conversation->state = Conversation::STATE_PUBLISHED;
+        $conversation->state = $draft ? Conversation::STATE_DRAFT : Conversation::STATE_PUBLISHED;
         $conversation->source_via = Conversation::PERSON_USER;
         $conversation->source_type = Conversation::SOURCE_TYPE_WEB;
-        $conversation->created_by_user_id = $this->user()->id;
+        $conversation->created_by_user_id = $author->id;
         if (!$draft) {
             $conversation->last_reply_at = $now;
             $conversation->last_reply_from = Conversation::PERSON_USER;
@@ -277,17 +286,19 @@ final class FreeScoutMutationRepository implements MutationRepository
         $thread->state = $draft ? Thread::STATE_DRAFT : Thread::STATE_PUBLISHED;
         $thread->first = true;
         $thread->customer_id = $customer->id;
-        $thread->user_id = $conversation->user_id;
+        $thread->user_id = $draft ? $author->id : $conversation->user_id;
         $thread->status = $statusId;
-        $thread->created_by_user_id = $this->user()->id;
+        $thread->created_by_user_id = $author->id;
         $thread->body = $this->plainTextHtml($body);
         $thread->setTo($customerEmail);
         $thread->save();
 
         if ($draft) {
-            if (!$conversation->addToFolder(Folder::TYPE_DRAFTS)) { throw new \RuntimeException('FreeScout Drafts folder is unavailable.'); }
+            if (!$conversation->addToFolder(Folder::TYPE_DRAFTS)) {
+                throw new \RuntimeException('FreeScout Drafts folder is unavailable.');
+            }
             $conversation->mailbox->updateFoldersCounters(Folder::TYPE_DRAFTS);
-            event(new \App\Events\UserCreatedThreadDraft($conversation, $thread));
+            event(new \App\Events\UserCreatedConversationDraft($conversation, $thread));
         } else {
             $this->fireSendReplySaveHook($conversation, $body, [], [], $statusId, true);
             $conversation->mailbox->updateFoldersCounters();
@@ -575,6 +586,23 @@ final class FreeScoutMutationRepository implements MutationRepository
         }
 
         return $user;
+    }
+
+    private function draftAuthor(?int $authorUserId, Mailbox $mailbox): User
+    {
+        $actor = $this->user();
+        if (null === $authorUserId || (int) $actor->id === $authorUserId) {
+            return $actor;
+        }
+        if (!$actor->isAdmin()) {
+            throw new ToolCallException('Only administrators can select another draft author.');
+        }
+        $author = User::find($authorUserId);
+        if (!$author || !$author->isActive() || (int) $author->type !== User::TYPE_USER || !$author->can('view', $mailbox)) {
+            throw new ToolCallException('Draft author is not available for this mailbox.');
+        }
+
+        return $author;
     }
 
     private function statusId(?string $status): ?int

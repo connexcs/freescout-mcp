@@ -78,6 +78,36 @@ final class MutationToolServiceTest extends TestCase
         }
     }
 
+    public function testCreateTicketDraftDoesNotRequireConfirmationAndPassesTheAuthor(): void
+    {
+        $repository = new FakeMutationRepository();
+        $runner = new FakeMutationRunner();
+        $tools = new MutationToolService($repository, $runner);
+        $arguments = [
+            'mailbox_id' => 1,
+            'subject' => 'Test',
+            'customer_email' => 'customer@example.test',
+            'body' => 'Initial message',
+            'idempotency_key' => 'create-key-draft',
+            'draft' => true,
+            'author_user_id' => 7,
+        ];
+
+        $result = $tools->createTicket($arguments);
+        self::assertFalse($result['sent']);
+        self::assertSame('not_scheduled', $result['delivery_state']);
+        self::assertSame([true, 7], array_slice($repository->calls[0], -2));
+        self::assertFalse($runner->executions[0]['safeMeta']['externally_visible']);
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('confirm_send cannot be used');
+        try {
+            $tools->createTicket($arguments + ['confirm_send' => true]);
+        } finally {
+            self::assertCount(1, $repository->calls);
+        }
+    }
+
     public function testSetsTicketTagsWithReplaceSemantics(): void
     {
         $repository = new FakeMutationRepository();

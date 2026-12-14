@@ -20,7 +20,7 @@ final class FakeMutationRepository implements MutationRepository
         return ['ticket_id' => $ticketId, 'status' => $status, 'assignee_id' => $assigneeId];
     }
 
-    public function createDraftReply(int $ticketId, string $body, ?array $cc, ?array $bcc, ?array $to = null, string $bodyFormat = 'plain'): array
+    public function createDraftReply(int $ticketId, string $body, ?array $cc, ?array $bcc, ?array $to = null, string $bodyFormat = 'plain', ?int $authorUserId = null): array
     {
         $this->calls[] = ['draft', $ticketId, $body, $cc, $bcc, $to, $bodyFormat];
         return ['ticket_id' => $ticketId, 'thread_id' => 11, 'sent' => false];
@@ -32,10 +32,10 @@ final class FakeMutationRepository implements MutationRepository
         return ['ticket_id' => $ticketId, 'thread_id' => 12, 'state' => 'published', 'sent' => false, 'delivery_state' => 'scheduled', 'status' => $status ?? 'pending'];
     }
 
-    public function createTicket(int $mailboxId, string $subject, ?int $customerId, ?string $customerEmail, string $body, ?int $assigneeId, ?string $status, bool $draft = false): array
+    public function createTicket(int $mailboxId, string $subject, ?int $customerId, ?string $customerEmail, string $body, ?int $assigneeId, ?string $status, bool $draft = false, ?int $authorUserId = null): array
     {
-        $this->calls[] = ['create', $mailboxId, $subject, $customerId, $customerEmail, $body, $assigneeId, $status];
-        return ['ticket_id' => 20, 'number' => 10020, 'thread_id' => 21, 'created' => true, 'sent' => false, 'delivery_state' => 'scheduled', 'status' => $status ?? 'pending'];
+        $this->calls[] = ['create', $mailboxId, $subject, $customerId, $customerEmail, $body, $assigneeId, $status, $draft, $authorUserId];
+        return ['ticket_id' => 20, 'number' => 10020, 'thread_id' => 21, 'created' => true, 'sent' => false, 'delivery_state' => $draft ? 'not_scheduled' : 'scheduled', 'status' => $status ?? 'pending'];
     }
 
     public function tagsAvailable(): bool

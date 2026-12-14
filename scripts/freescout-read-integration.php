@@ -444,6 +444,70 @@ try {
     if ($exception->getMessage() !== \Modules\McpServer\Support\TagEdit::MIGRATION_REQUIRED) { throw $exception; }
 }
 if (1 !== \DB::table('mcpserver_audit_logs')->where('idempotency_key', 'tag-migration-audit-01')->count()) { throw new \RuntimeException('Migration error produced duplicate audit outcomes.'); }
+// Check native draft ownership and ensure no send event runs during creation.
+$sendEvents = 0;
+\Event::listen([\App\Events\UserCreatedConversation::class, \App\Events\UserReplied::class], function () use (&$sendEvents) {
+    ++$sendEvents;
+});
+$newDraft = [
+    'mailbox_id' => $mailboxA,
+    'subject' => 'Review before sending',
+    'customer_id' => $customerA,
+    'body' => "First message\nfor review",
+    'draft' => true,
+    'author_user_id' => $limited,
+    'assignee_id' => $userA,
+    'idempotency_key' => 'new-draft-integration-01',
+];
+$createdDraft = $mutationTools->createTicket($newDraft);
+$replayedDraft = $mutationTools->createTicket($newDraft);
+$draftConversation = \App\Conversation::findOrFail($createdDraft['ticket_id']);
+$firstDraft = \App\Thread::findOrFail($createdDraft['thread_id']);
+if ($createdDraft['sent'] || 'not_scheduled' !== $createdDraft['delivery_state'] || $sendEvents
+    || !$draftConversation->isDraft() || !$firstDraft->isDraft() || !$firstDraft->first
+    || \App\Folder::TYPE_DRAFTS !== (int) $draftConversation->folder->type
+    || $limited !== (int) $draftConversation->created_by_user_id || $limited !== (int) $firstDraft->created_by_user_id
+    || $userA !== (int) $draftConversation->user_id || $limited !== (int) $firstDraft->user_id
+    || !$draftConversation->customer || $customerA !== (int) $draftConversation->customer_id
+    || ['allowed@example.test'] !== $firstDraft->getToArray()
+    || !$replayedDraft['replayed'] || $createdDraft['thread_id'] !== $replayedDraft['thread_id']) {
+    throw new \RuntimeException('New draft state, ownership, or idempotency failed.');
+}
+if (!\App\User::findOrFail($limited)->can('update', $draftConversation)) {
+    throw new \RuntimeException('Selected author cannot open the new draft.');
+}
+$replyForReviewer = $mutationTools->createDraftReply([
+    'ticket_id' => $ticketA, 'body' => 'Review this reply', 'author_user_id' => $userA, 'idempotency_key' => 'reply-for-review-01',
+]);
+if ($userA !== (int) \App\Thread::findOrFail($replyForReviewer['thread_id'])->created_by_user_id) {
+    throw new \RuntimeException('Reply draft was not created for the selected author.');
+}
+$setUser($userA);
+try {
+    $mutationTools->createTicket(array_replace($newDraft, ['idempotency_key' => 'new-draft-denied-01']));
+    throw new \RuntimeException('A nonadministrator selected another draft author.');
+} catch (\Mcp\Exception\ToolCallException $exception) {
+    if ('Only administrators can select another draft author.' !== $exception->getMessage()) {
+        throw $exception;
+    }
+}
+$emptyTicket = \DB::table('conversations')->insertGetId([
+    'number' => 999, 'mailbox_id' => $mailboxA, 'created_by_user_id' => $userA,
+]);
+$markdown = ['ticket_id' => $emptyTicket, 'body' => '**Review**', 'body_format' => 'markdown', 'idempotency_key' => 'empty-markdown-draft-01'];
+try {
+    $mutationTools->createDraftReply($markdown);
+    throw new \RuntimeException('A Markdown reply with no recipient was accepted.');
+} catch (\Mcp\Exception\ToolCallException $exception) {
+    if ('Markdown drafts require a recipient. Provide at least one address in to.' !== $exception->getMessage()) {
+        throw $exception;
+    }
+}
+$withRecipient = $mutationTools->createDraftReply($markdown + ['to' => ['allowed@example.test']]);
+if (!str_contains(\App\Thread::findOrFail($withRecipient['thread_id'])->body, '<strong>Review</strong>')) {
+    throw new \RuntimeException('Markdown draft with an explicit recipient failed on an empty ticket.');
+}
+
 $setUser($limited);
 
 $provider = new \Modules\McpServer\Providers\McpServerServiceProvider($app);
