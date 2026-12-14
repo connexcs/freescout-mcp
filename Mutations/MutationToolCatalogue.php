@@ -35,6 +35,8 @@ final class MutationToolCatalogue
             'description' => 'Caller-generated key reused only when retrying this exact operation.',
         ];
 
+        $draftAuthor = ['type' => 'integer', 'minimum' => 1, 'description' => 'Draft owner. Defaults to the authenticated user. Administrators can select another eligible FreeScout user.'];
+
         $this->add($builder, 'freescout_add_note', 'Add internal note', 'Add an internal note to an accessible ticket. This does not send a customer reply.', [$this->tools, 'addNote'], [
             'type' => 'object', 'properties' => [
                 'ticket_id' => ['type' => 'integer', 'minimum' => 1],
@@ -57,6 +59,7 @@ final class MutationToolCatalogue
                 'ticket_id' => ['type' => 'integer', 'minimum' => 1],
                 'body' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 100000, 'description' => 'Draft body; plain text by default.'],
                 'body_format' => ['type' => 'string', 'enum' => ['plain', 'markdown'], 'default' => 'plain'],
+                'author_user_id' => $draftAuthor,
                 'to' => array_merge($this->emailList(), ['minItems' => 1]), 'cc' => $this->emailList(), 'bcc' => $this->emailList(), 'idempotency_key' => $idempotency,
             ], 'required' => ['ticket_id', 'body', 'idempotency_key'], 'additionalProperties' => false,
         ], false);
@@ -72,7 +75,7 @@ final class MutationToolCatalogue
             ], 'required' => ['ticket_id', 'body', 'confirm_send', 'idempotency_key'], 'additionalProperties' => false,
         ], true);
 
-        $this->add($builder, 'freescout_create_ticket', 'Create ticket', 'Create a new email ticket and schedule its initial customer-visible message. confirm_send=true is mandatory.', [$this->tools, 'createTicket'], [
+        $this->add($builder, 'freescout_create_ticket', 'Create ticket', 'Create a new email ticket. Set draft=true to save the initial message without sending; otherwise confirm_send=true is mandatory.', [$this->tools, 'createTicket'], [
             'type' => 'object', 'properties' => [
                 'mailbox_id' => ['type' => 'integer', 'minimum' => 1],
                 'subject' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 998],
@@ -81,10 +84,25 @@ final class MutationToolCatalogue
                 'body' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 100000],
                 'assignee_id' => ['type' => 'integer', 'minimum' => -1, 'not' => ['const' => 0]],
                 'status' => ['type' => 'string', 'enum' => ['active', 'pending', 'closed']],
+                'author_user_id' => $draftAuthor,
+                'draft' => ['type' => 'boolean', 'default' => false, 'description' => 'Save the initial message as an unsent draft.'],
                 'confirm_send' => ['type' => 'boolean', 'const' => true],
                 'idempotency_key' => $idempotency,
-            ], 'required' => ['mailbox_id', 'subject', 'body', 'confirm_send', 'idempotency_key'],
-            'anyOf' => [['required' => ['customer_id']], ['required' => ['customer_email']]], 'additionalProperties' => false,
+            ], 'required' => ['mailbox_id', 'subject', 'body', 'idempotency_key'],
+            'anyOf' => [['required' => ['customer_id']], ['required' => ['customer_email']]],
+            'oneOf' => [
+                [
+                    'properties' => ['draft' => ['const' => false]],
+                    'required' => ['confirm_send'],
+                    'not' => ['required' => ['author_user_id']],
+                ],
+                [
+                    'properties' => ['draft' => ['const' => true]],
+                    'required' => ['draft'],
+                    'not' => ['required' => ['confirm_send']],
+                ],
+            ],
+            'additionalProperties' => false,
         ], true);
 
         if ($this->tools->tagsAvailable()) {

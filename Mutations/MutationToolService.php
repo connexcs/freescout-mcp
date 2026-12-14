@@ -70,11 +70,12 @@ final class MutationToolService
             $bcc = array_key_exists('bcc', $arguments) ? $this->emails($arguments, 'bcc') : null;
             $to = array_key_exists('to', $arguments) ? $this->emails($arguments, 'to') : null;
             if ([] === $to) { throw new ToolCallException('TO must contain at least one address.'); }
+            $author = array_key_exists('author_user_id', $arguments) ? $this->id($arguments, 'author_user_id') : null;
             $format = $arguments['body_format'] ?? 'plain';
             if (!is_string($format) || !in_array($format, ['plain', 'markdown'], true)) { throw new ToolCallException('body_format must be plain or markdown.'); }
             if (!mb_check_encoding($body, 'UTF-8')) { throw new ToolCallException('body must be valid UTF-8.'); }
-            return $this->executor->execute($tool, 'ticket', $id, $key, $arguments, ['body_length' => mb_strlen($body), 'cc_count' => null === $cc ? null : count($cc), 'bcc_count' => null === $bcc ? null : count($bcc), 'to_count' => null === $to ? null : count($to), 'body_format' => $format, 'externally_visible' => false], function () use ($id, $body, $cc, $bcc, $to, $format) {
-                return $this->repository->createDraftReply($id, $body, $cc, $bcc, $to, $format);
+            return $this->executor->execute($tool, 'ticket', $id, $key, $arguments, ['body_length' => mb_strlen($body), 'cc_count' => null === $cc ? null : count($cc), 'bcc_count' => null === $bcc ? null : count($bcc), 'to_count' => null === $to ? null : count($to), 'body_format' => $format, 'author_user_id' => $author, 'externally_visible' => false], function () use ($id, $body, $cc, $bcc, $to, $format, $author) {
+                return $this->repository->createDraftReply($id, $body, $cc, $bcc, $to, $format, $author);
             });
         });
     }
@@ -102,8 +103,15 @@ final class MutationToolService
     {
         $tool = 'freescout_create_ticket';
         return $this->validated($tool, $arguments, function () use ($tool, $arguments) {
-            if (($arguments['confirm_send'] ?? null) !== true) {
+            $draft = array_key_exists('draft', $arguments) ? $arguments['draft'] : false;
+            if (!is_bool($draft)) { throw new ToolCallException('draft must be a boolean.'); }
+            if (!$draft && ($arguments['confirm_send'] ?? null) !== true) {
                 throw new ToolCallException('confirm_send must be true because creating a ticket schedules the initial customer-visible message for delivery.');
+            }
+            if ($draft && array_key_exists('confirm_send', $arguments)) { throw new ToolCallException('confirm_send cannot be used when draft is true.'); }
+            $author = array_key_exists('author_user_id', $arguments) ? $this->id($arguments, 'author_user_id') : null;
+            if (!$draft && null !== $author) {
+                throw new ToolCallException('author_user_id requires draft: true.');
             }
             $mailboxId = $this->id($arguments, 'mailbox_id');
             $subject = $this->shortString($arguments, 'subject', 998);
@@ -123,8 +131,8 @@ final class MutationToolService
                 $assignee = (int) $assignee;
             }
             $status = isset($arguments['status']) ? $this->customerVisibleStatus($arguments['status']) : null;
-            return $this->executor->execute($tool, 'mailbox', $mailboxId, $key, $arguments, ['body_length' => mb_strlen($body), 'subject_length' => mb_strlen($subject), 'has_customer_id' => null !== $customerId, 'has_customer_email' => null !== $customerEmail, 'assignee_id' => $assignee, 'status' => $status, 'externally_visible' => true, 'confirm_send' => true], function () use ($mailboxId, $subject, $customerId, $customerEmail, $body, $assignee, $status) {
-                return $this->repository->createTicket($mailboxId, $subject, $customerId, $customerEmail, $body, $assignee, $status);
+            return $this->executor->execute($tool, 'mailbox', $mailboxId, $key, $arguments, ['body_length' => mb_strlen($body), 'subject_length' => mb_strlen($subject), 'has_customer_id' => null !== $customerId, 'has_customer_email' => null !== $customerEmail, 'assignee_id' => $assignee, 'status' => $status, 'externally_visible' => !$draft, 'confirm_send' => !$draft, 'draft' => $draft, 'author_user_id' => $author], function () use ($mailboxId, $subject, $customerId, $customerEmail, $body, $assignee, $status, $draft, $author) {
+                return $this->repository->createTicket($mailboxId, $subject, $customerId, $customerEmail, $body, $assignee, $status, $draft, $author);
             });
         }, 'mailbox_id', 'mailbox');
     }
@@ -155,6 +163,10 @@ final class MutationToolService
             $executorOwned = in_array($message, [
                 'Ticket not found.', 'Mailbox not found.', 'Customer not found.', 'Customer email does not belong to customer.',
                 'Status already set.', 'Assignee already set.', 'Assignee is not available for this mailbox.',
+                'Only administrators can select another draft author.',
+                'Draft author is not available for this mailbox.',
+                'Draft author cannot access this ticket.',
+                'Markdown drafts require a recipient. Provide at least one address in to.',
                 'Ticket has no reply recipient.', 'Tags module is unavailable.',
                 \Modules\McpServer\Support\TagEdit::OWN_TRANSACTION_REQUIRED,
                 \Modules\McpServer\Support\TagEdit::READ_COMMITTED_REQUIRED,

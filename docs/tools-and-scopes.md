@@ -27,7 +27,7 @@ Personal tokens carry read and write capability, but write tools remain absent u
 | `freescout_update_ticket` | Write | `mcp:write` | Both write gates enabled |
 | `freescout_create_draft_reply` | Write | `mcp:write` | Both write gates enabled; never sends |
 | `freescout_send_reply` | Write | `mcp:write` | Both write gates enabled; explicit `confirm_send: true` required |
-| `freescout_create_ticket` | Write | `mcp:write` | Both write gates enabled; explicit `confirm_send: true` required |
+| `freescout_create_ticket` | Write | `mcp:write` | Both write gates enabled; use `draft: true` to save unsent, or `confirm_send: true` to schedule delivery |
 
 Customer-visible reply/ticket creation follows FreeScout's normal undo/background-delivery workflow. A successful tool result reports `delivery_state: scheduled` and `sent: false`; it means the published thread was committed and delivery was scheduled, not that SMTP delivery has already completed.
 
