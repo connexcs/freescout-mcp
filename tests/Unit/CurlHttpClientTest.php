@@ -3,6 +3,7 @@
 namespace Modules\McpServer\Tests\Unit;
 
 use Modules\McpServer\Upgrade\CurlHttpClient;
+use Modules\McpServer\Upgrade\UpgradeException;
 use PHPUnit\Framework\TestCase;
 
 final class CurlHttpClientTest extends TestCase
@@ -45,5 +46,29 @@ final class CurlHttpClientTest extends TestCase
             'file' => ['file:///etc/passwd'],
             'empty' => [''],
         ];
+    }
+
+    /**
+     * The client has no transport seam (HTTPS to GitHub only), so this makes one real request to a repository
+     * that cannot exist and checks the HTTP status survives as the exception code, which GitHubReleaseSource
+     * relies on to explain "no release published yet". Skipped when GitHub cannot be reached.
+     */
+    public function testHttpStatusIsCarriedAsTheExceptionCode(): void
+    {
+        if (!function_exists('curl_init')) {
+            self::markTestSkipped('The PHP curl extension is not available.');
+        }
+
+        try {
+            (new CurlHttpClient())->get('https://api.github.com/repos/connexcs/freescout-mcp-no-such-repo-404/releases/latest', 65536);
+            self::fail('Expected a 404 from GitHub.');
+        } catch (UpgradeException $e) {
+            if ($e->getCode() === 0) {
+                self::markTestSkipped('GitHub could not be reached: '.$e->getMessage());
+            }
+
+            self::assertSame(404, $e->getCode());
+            self::assertStringContainsString('failed with HTTP 404', $e->getMessage());
+        }
     }
 }
