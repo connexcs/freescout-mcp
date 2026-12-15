@@ -24,7 +24,22 @@ final class GitHubReleaseSource implements ReleaseSource
 
     public function latest(): Release
     {
-        $body = $this->http->get('https://api.github.com/repos/'.$this->repository.'/releases/latest', 1024 * 1024);
+        try {
+            $body = $this->http->get('https://api.github.com/repos/'.$this->repository.'/releases/latest', 1024 * 1024);
+        } catch (UpgradeException $e) {
+            // GitHub answers 404 for "latest release" until a non-draft, non-prerelease Release exists.
+            if ($e->getCode() === 404) {
+                throw new UpgradeException(
+                    'No release has been published yet for '.$this->repository.'. Updates are installed only from a '
+                    .'published GitHub Release (a vX.Y.Z tag whose workflow attaches the module zip and its sha256 '
+                    .'checksum), so the check has nothing to compare against until a maintainer tags one.',
+                    404,
+                    $e
+                );
+            }
+
+            throw $e;
+        }
 
         try {
             $data = json_decode($body, true, 32, JSON_THROW_ON_ERROR);

@@ -128,10 +128,16 @@ final class CurlHttpClient implements HttpClient
                 continue;
             }
 
-            throw new UpgradeException('Download from '.$this->hostOf($url).' failed with HTTP '.$status.'.');
+            throw self::statusFailure($this->hostOf($url), $status);
         }
 
         throw new UpgradeException('Too many redirects.');
+    }
+
+    /** The HTTP status is kept as the exception code so callers can tell, say, a 404 from a 503. */
+    public static function statusFailure(string $host, int $status): UpgradeException
+    {
+        return new UpgradeException('Download from '.$host.' failed with HTTP '.$status.'.', $status);
     }
 
     private function hostOf(string $url): string

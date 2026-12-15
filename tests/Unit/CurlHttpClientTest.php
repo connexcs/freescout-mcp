@@ -46,4 +46,13 @@ final class CurlHttpClientTest extends TestCase
             'empty' => [''],
         ];
     }
+
+    public function testHttpStatusIsCarriedAsTheExceptionCode(): void
+    {
+        $e = CurlHttpClient::statusFailure('api.github.com', 404);
+
+        self::assertSame(404, $e->getCode());
+        self::assertSame('Download from api.github.com failed with HTTP 404.', $e->getMessage());
+        self::assertSame(503, CurlHttpClient::statusFailure('github.com', 503)->getCode());
+    }
 }
