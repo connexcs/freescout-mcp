@@ -128,7 +128,7 @@ final class CurlHttpClient implements HttpClient
                 continue;
             }
 
-            throw new UpgradeException('Download from '.$this->hostOf($url).' failed with HTTP '.$status.'.');
+            throw new UpgradeException('Download from '.$this->hostOf($url).' failed with HTTP '.$status.'.', $status);
         }
 
         throw new UpgradeException('Too many redirects.');

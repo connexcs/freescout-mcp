@@ -47,6 +47,31 @@ final class GitHubReleaseSourceTest extends TestCase
         self::assertSame('1.2.0', (new GitHubReleaseSource($http))->latest()->version);
     }
 
+    public function testExplainsWhenNoReleaseIsPublishedYet(): void
+    {
+        $http = new FakeHttpClient();
+        $http->statuses['https://api.github.com/repos/connexcs/freescout-mcp/releases/latest'] = 404;
+
+        try {
+            (new GitHubReleaseSource($http))->latest();
+            self::fail('Expected an UpgradeException.');
+        } catch (UpgradeException $e) {
+            self::assertStringContainsString('No release has been published yet', $e->getMessage());
+            self::assertStringContainsString('tags one', $e->getMessage());
+            self::assertStringNotContainsString('HTTP 404', $e->getMessage());
+        }
+    }
+
+    public function testOtherHttpFailuresKeepTheirMessage(): void
+    {
+        $http = new FakeHttpClient();
+        $http->statuses['https://api.github.com/repos/connexcs/freescout-mcp/releases/latest'] = 503;
+
+        $this->expectException(UpgradeException::class);
+        $this->expectExceptionMessage('failed with HTTP 503');
+        (new GitHubReleaseSource($http))->latest();
+    }
+
     public function testRejectsUnreadableJson(): void
     {
         $http = new FakeHttpClient();

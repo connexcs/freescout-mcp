@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- The update check says "No release has been published yet" instead of "Download from api.github.com failed with
+  HTTP 404" when the repository has no published GitHub Release.
+
 ### Added
 
 - `php artisan mcpserver:upgrade` checks the latest published GitHub Release and upgrades the module in place
