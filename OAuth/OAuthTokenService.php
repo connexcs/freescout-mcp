@@ -185,6 +185,16 @@ final class OAuthTokenService
         }
     }
 
+    /** Revokes one connection of a user, as the token settings page does. */
+    public function revokeConnection(int $userId, string $family): void
+    {
+        \DB::transaction(function () use ($userId, $family) {
+            $this->lockFamily($family);
+            McpOAuthToken::where('user_id', $userId)->where('family_id', $family)
+                ->whereNull('revoked_at')->update(['revoked_at' => Carbon::now()]);
+        }, 3);
+    }
+
     /** @return string[] */
     public function validateScopes(?string $scope): array
     {

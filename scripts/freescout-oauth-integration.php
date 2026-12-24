@@ -173,4 +173,30 @@ if (null !== $service->authenticateAccess($pair2['access_token'], null, $resourc
     throw new \RuntimeException('Refresh-token revocation did not revoke related access tokens.');
 }
 
+// Revocation from the token settings page: only that user's connection, and only that family.
+$code3 = $service->issueCode($user, $client, 'https://client.example/callback', $resource, ['mcp:read'], $challenge);
+$pair3 = $service->exchangeCode($code3, $client->client_id, 'https://client.example/callback', $resource, $verifier);
+$code4 = $service->issueCode($user, $client, 'https://client.example/callback', $resource, ['mcp:read'], $challenge);
+$pair4 = $service->exchangeCode($code4, $client->client_id, 'https://client.example/callback', $resource, $verifier);
+$family3 = (string) \Modules\McpServer\Entities\McpOAuthToken::orderBy('id', 'desc')->skip(2)->value('family_id');
+$service->revokeConnection($userId + 1000, $family3);
+if (null === $service->authenticateAccess($pair3['access_token'], null, $resource)) {
+    throw new \RuntimeException('A connection was revoked on behalf of a user who does not own it.');
+}
+$service->revokeConnection($userId, $family3);
+if (null !== $service->authenticateAccess($pair3['access_token'], null, $resource)) {
+    throw new \RuntimeException('Revoking a connection left its access token valid.');
+}
+try {
+    $service->refresh($pair3['refresh_token'], $client->client_id, $resource);
+    throw new \RuntimeException('Revoking a connection left its refresh token usable.');
+} catch (\Modules\McpServer\OAuth\OAuthException $exception) {
+    if ('invalid_grant' !== $exception->error) {
+        throw $exception;
+    }
+}
+if (null === $service->authenticateAccess($pair4['access_token'], null, $resource)) {
+    throw new \RuntimeException('Revoking one connection revoked another.');
+}
+
 fwrite(STDOUT, "FreeScout OAuth code, PKCE, audience, scope enforcement, code replay, rotation, reuse detection, and revocation passed.\n");
