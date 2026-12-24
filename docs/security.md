@@ -12,7 +12,7 @@ A personal token has the form `fsmcp_<selector>_<secret>`:
 
 A database export therefore contains neither usable bearer credentials nor an unkeyed verifier. Changing the pepper deliberately invalidates all issued tokens.
 
-OAuth authorization codes, access tokens, and refresh tokens use separate `fsmcp_oc`, `fsmcp_oa`, and `fsmcp_or` prefixes but the same 96-bit selector, 256-bit secret, and keyed-hash storage design. Codes expire after five minutes and are single-use. Access tokens default to one hour; refresh tokens default to 30 days and rotate on every use. Reuse of a rotated refresh token revokes its complete family.
+OAuth authorization codes, access tokens, and refresh tokens use separate `fsmcp_oc`, `fsmcp_oa`, and `fsmcp_or` prefixes but the same 96-bit selector, 256-bit secret, and keyed-hash storage design. Codes expire after five minutes and are single-use; replaying a used code revokes the token family issued from it. Access tokens default to one hour; refresh tokens default to 30 days and rotate on every use. Reuse of a rotated refresh token revokes its complete family.
 
 ## Authentication rules
 
@@ -63,6 +63,7 @@ OAuth uses the same request context and database permission scopes, so it does n
 
 - Authorization requires an authenticated FreeScout browser session and fresh CSRF-protected consent; the pending request is stored server-side in that session.
 - Only authorization-code and refresh-token grants for public clients are accepted. S256 PKCE, exact redirect matching, and the exact MCP resource are mandatory.
+- Every approved client receives a rotating refresh token, with or without the `offline_access` scope. The consent page always states that the client stays connected until the connection is revoked or expires.
 - Authorization responses include `iss`; discovery advertises issuer-response validation support.
 - Redirects must be HTTPS, except HTTP loopback callbacks on `localhost`, `127.0.0.1`, or `::1`. The callback hostname is shown on consent, with a separate loopback warning.
 - CIMD URLs must be HTTPS document paths. Fetches reject credentials, query/fragment components, IP literals, private/reserved DNS results, redirects, oversized bodies, invalid TLS, and mismatched document identities. DNS answers are pinned for the request to limit rebinding.

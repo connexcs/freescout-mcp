@@ -26,6 +26,14 @@ final class OAuthTokenServiceTest extends TestCase
         $this->service()->validateScopes('mcp:read admin');
     }
 
+    public function testConsentAlwaysDisclosesTheRefreshTokenEveryClientReceives(): void
+    {
+        $view = (string) file_get_contents(dirname(__DIR__, 2).'/Resources/views/oauth/consent.blade.php');
+
+        self::assertStringContainsString('Stay connected using rotating refresh tokens', $view);
+        self::assertStringNotContainsString('offline_access', $view);
+    }
+
     private function service(): OAuthTokenService
     {
         return new OAuthTokenService(

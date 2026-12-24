@@ -43,14 +43,28 @@ final class OAuthTokenService
     public function exchangeCode(string $plain, string $clientId, string $redirectUri, string $resource, string $verifier): array
     {
         $parts = $this->codec->parse($plain, 'code');
-        if (null === $parts || 1 !== preg_match('/\A[A-Za-z0-9._~-]{43,128}\z/', $verifier)) {
+        if (null === $parts) {
             throw new OAuthException('invalid_grant', 'The authorization code or PKCE verifier is invalid.');
         }
 
-        return \DB::transaction(function () use ($parts, $clientId, $redirectUri, $resource, $verifier) {
+        $replayDetected = false;
+        $result = \DB::transaction(function () use ($parts, $clientId, $redirectUri, $resource, $verifier, &$replayDetected) {
             $code = McpOAuthCode::where('selector', $parts['selector'])->lockForUpdate()->first();
-            if (null === $code || !$this->codec->verify($parts['secret'], (string) $code->secret_hash)
-                || null !== $code->consumed_at || $this->expired($code->expires_at)
+            $verified = null !== $code && $this->codec->verify($parts['secret'], (string) $code->secret_hash);
+            if ($verified && null !== $code->consumed_at) {
+                // Replay means the code leaked (RFC 6749 section 4.1.2). Return instead of
+                // throwing so the revocation commits. Codes consumed before family_id existed have none.
+                if (null !== $code->family_id) {
+                    $this->revokeFamily((string) $code->family_id);
+                }
+                $replayDetected = true;
+
+                return null;
+            }
+            if (1 !== preg_match('/\A[A-Za-z0-9._~-]{43,128}\z/', $verifier)) {
+                throw new OAuthException('invalid_grant', 'The authorization code or PKCE verifier is invalid.');
+            }
+            if (!$verified || $this->expired($code->expires_at)
                 || null === $code->client || !hash_equals((string) $code->client->client_id, $clientId)
                 || !hash_equals((string) $code->redirect_uri, $redirectUri)
                 || !hash_equals((string) $code->resource, $resource)
@@ -62,11 +76,18 @@ final class OAuthTokenService
                 throw new OAuthException('invalid_grant', 'The FreeScout account is no longer eligible.');
             }
 
+            $family = rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
             $code->consumed_at = Carbon::now();
+            $code->family_id = $family;
             $code->save();
 
-            return $this->issuePair($code->user, $code->client, (string) $code->resource, $this->scopes((string) $code->scopes));
+            return $this->issuePair($code->user, $code->client, (string) $code->resource, $this->scopes((string) $code->scopes), $family);
         }, 3);
+        if ($replayDetected) {
+            throw new OAuthException('invalid_grant', 'The authorization code is invalid, expired, or already used.');
+        }
+
+        return $result;
     }
 
     /** @return array<string, mixed> */
@@ -82,7 +103,7 @@ final class OAuthTokenService
             $token = McpOAuthToken::where('selector', $parts['selector'])->where('type', 'refresh')->lockForUpdate()->first();
             $verified = null !== $token && $this->codec->verify($parts['secret'], (string) $token->secret_hash);
             if ($verified && null !== $token->rotated_at) {
-                McpOAuthToken::where('family_id', $token->family_id)->whereNull('revoked_at')->update(['revoked_at' => Carbon::now()]);
+                $this->revokeFamily((string) $token->family_id);
                 $reuseDetected = true;
 
                 return null;
@@ -150,7 +171,7 @@ final class OAuthTokenService
                     return;
                 }
                 if ('refresh' === $type) {
-                    McpOAuthToken::where('family_id', $token->family_id)->whereNull('revoked_at')->update(['revoked_at' => Carbon::now()]);
+                    $this->revokeFamily((string) $token->family_id);
                 } elseif (null === $token->revoked_at) {
                     $token->revoked_at = Carbon::now();
                     $token->save();
@@ -177,11 +198,10 @@ final class OAuthTokenService
     }
 
     /** @param object $user @param string[] $scopes @return array<string, mixed> */
-    private function issuePair($user, McpOAuthClient $client, string $resource, array $scopes, ?string $family = null): array
+    private function issuePair($user, McpOAuthClient $client, string $resource, array $scopes, string $family): array
     {
         $access = $this->codec->generate('access');
         $refresh = $this->codec->generate('refresh');
-        $family = $family ?? rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
         $accessLifetime = max(300, min(86400, (int) config('mcpserver.oauth.access_token_lifetime_seconds', 3600)));
         $refreshLifetime = max(86400, min(31536000, (int) config('mcpserver.oauth.refresh_token_lifetime_seconds', 2592000)));
         $common = [
@@ -204,6 +224,11 @@ final class OAuthTokenService
             'access_token' => $access['plain'], 'token_type' => 'Bearer', 'expires_in' => $accessLifetime,
             'refresh_token' => $refresh['plain'], 'scope' => implode(' ', $scopes),
         ];
+    }
+
+    private function revokeFamily(string $family): void
+    {
+        McpOAuthToken::where('family_id', $family)->whereNull('revoked_at')->update(['revoked_at' => Carbon::now()]);
     }
 
     private function challenge(string $verifier): string
