@@ -25,6 +25,8 @@ final class PublicAddressTest extends TestCase
             '2606:4700:4700::1111', '2001:4860:4860::8888', '2001:200::1', '2a00:1450:4001:80b::200e',
             // NAT64 and 6to4 wrapping a public IPv4 address (8.8.8.8).
             '64:ff9b::808:808', '2002:808:808::1',
+            // IPv4-mapped and IPv4-compatible forms of a public IPv4 address.
+            '::ffff:8.8.8.8', '::ffff:808:808', '::8.8.8.8',
         ]);
     }
 

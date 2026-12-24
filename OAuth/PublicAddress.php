@@ -39,7 +39,7 @@ final class PublicAddress
 
     public static function isPublic(string $ip): bool
     {
-        if (false === filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+        if (false === filter_var($ip, FILTER_VALIDATE_IP)) {
             return false;
         }
         $bytes = inet_pton($ip);
@@ -47,8 +47,13 @@ final class PublicAddress
             return false;
         }
         if (4 === strlen($bytes)) {
-            return !self::inAny($bytes, self::REJECTED_IPV4);
+            return false !== filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)
+                && !self::inAny($bytes, self::REJECTED_IPV4);
         }
+
+        // The private and reserved flags are applied to IPv4 only. For IPv6 the rules below
+        // are complete on their own, and an address that embeds an IPv4 address must reach
+        // them whatever a given PHP version's flags make of the IPv6 form.
 
         foreach (self::EMBEDDED_IPV4 as [$network, $prefix, $offset]) {
             if (self::inRange($bytes, $network, $prefix)) {
