@@ -47,12 +47,12 @@ final class PruneCommand extends Command
 
     /**
      * @param callable(string): \Illuminate\Database\Eloquent\Builder $query
-     * @param bool $recheck Repeat the conditions in the DELETE, for rows that can come back into use.
+     * @param bool $recheck Lock the rows and check the conditions again before deleting, for rows that can come back into use.
      */
     private function prune(string $label, ?string $cutoff, callable $query, bool $recheck = false): void
     {
         if (null === $cutoff) {
-            $this->line('Keeping all '.$label.' (no retention configured).');
+            $this->line('Keeping all '.$label.' (retention is 0, empty or not a whole number).');
 
             return;
         }
@@ -70,11 +70,31 @@ final class PruneCommand extends Command
                 break;
             }
             $lastId = end($ids);
-            $target = $recheck ? $query($cutoff) : $query($cutoff)->getModel()->newQuery();
-            $deleted += $target->whereIn('id', $ids)->delete();
+            $deleted += $recheck
+                ? $this->deleteLocked($query, $cutoff, $ids)
+                : $query($cutoff)->getModel()->newQuery()->whereIn('id', $ids)->delete();
         } while (count($ids) === self::CHUNK_SIZE);
 
         $this->line('Deleted '.$deleted.' '.$label.'.');
+    }
+
+    /**
+     * Inserting a code or token takes a shared lock on its client row, so once
+     * the clients are locked none can be added until this transaction ends. The
+     * conditions have to be checked in a later statement than the one that waits
+     * for the lock: PostgreSQL does not re-evaluate a DELETE that waited for a
+     * row which was only locked, and would cascade to a code committed meanwhile.
+     *
+     * @param callable(string): \Illuminate\Database\Eloquent\Builder $query
+     * @param int[] $ids
+     */
+    private function deleteLocked(callable $query, string $cutoff, array $ids): int
+    {
+        return (int) \DB::transaction(function () use ($query, $cutoff, $ids) {
+            $query($cutoff)->getModel()->newQuery()->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->pluck('id');
+
+            return $query($cutoff)->whereIn('id', $ids)->delete();
+        }, 3);
     }
 
     /**

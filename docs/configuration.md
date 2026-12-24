@@ -71,6 +71,7 @@ If you maintain your own FreeScout console customizations, `$schedule->command('
 - OAuth tokens are deleted by connection, and only when every token of that connection has been expired or revoked for the whole period. The most recently issued connection is always kept, so token IDs are not reused.
 - A dynamically registered client is deleted once it has no codes or tokens left. If that application connects again it must register again. A dry run does not count clients that become unused only after their codes and tokens are deleted.
 - After an idempotency row is deleted, a repeated request with the same key runs again instead of returning the stored response.
+- Each setting must be a plain whole number such as `30`. Any other value, such as `30days`, `3.5` or `030`, is treated like `0` and keeps the rows forever.
 - Audit rows are deleted only when `MCP_SERVER_RETENTION_AUDIT_DAYS` is above `0`.
 
 ## Administrator policies

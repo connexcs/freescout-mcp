@@ -32,11 +32,12 @@ return [
         'client_metadata_cache_seconds' => (int) env('MCP_SERVER_OAUTH_CIMD_CACHE', 3600),
     ],
     // Days to keep rows before `php artisan mcpserver:prune` deletes them; 0 keeps them forever.
+    // Not cast here: a cast would turn "30days" into 30. RetentionPolicy validates the raw values.
     'retention' => [
-        'oauth_days' => (int) env('MCP_SERVER_RETENTION_OAUTH_DAYS', 30),
-        'unused_client_days' => (int) env('MCP_SERVER_RETENTION_UNUSED_CLIENT_DAYS', 7),
-        'idempotency_days' => (int) env('MCP_SERVER_RETENTION_IDEMPOTENCY_DAYS', 30),
-        'audit_days' => (int) env('MCP_SERVER_RETENTION_AUDIT_DAYS', 0),
+        'oauth_days' => env('MCP_SERVER_RETENTION_OAUTH_DAYS', 30),
+        'unused_client_days' => env('MCP_SERVER_RETENTION_UNUSED_CLIENT_DAYS', 7),
+        'idempotency_days' => env('MCP_SERVER_RETENTION_IDEMPOTENCY_DAYS', 30),
+        'audit_days' => env('MCP_SERVER_RETENTION_AUDIT_DAYS', 0),
     ],
     'tag_lookup_scan_limit' => max(200, min(10000, (int) env('MCP_SERVER_TAG_LOOKUP_SCAN_LIMIT', 2000))),
     'tag_creation_enabled' => filter_var(env('MCP_SERVER_TAG_CREATION_ENABLED', false), FILTER_VALIDATE_BOOLEAN),

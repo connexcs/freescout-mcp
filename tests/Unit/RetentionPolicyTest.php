@@ -31,7 +31,13 @@ final class RetentionPolicyTest extends TestCase
     /** @return array<string, array{mixed}> */
     public static function disabledValues(): array
     {
-        return ['zero' => [0], 'negative' => [-5], 'empty' => [''], 'text' => ['soon'], 'null' => [null], 'array' => [[30]]];
+        return [
+            'zero' => [0], 'zero string' => ['0'], 'negative' => [-5], 'negative string' => ['-1'],
+            'empty' => [''], 'text' => ['soon'], 'null' => [null], 'array' => [[30]],
+            'true' => [true], 'false' => [false], 'float' => [30.0], 'decimal string' => ['3.5'],
+            'unit suffix' => ['30days'], 'leading space' => [' 30'], 'trailing newline' => ["30\n"],
+            'plus sign' => ['+30'], 'exponent' => ['3e1'], 'leading zero' => ['030'],
+        ];
     }
 
     public function testMissingSettingsKeepRowsForever(): void
@@ -59,6 +65,10 @@ final class RetentionPolicyTest extends TestCase
             (new RetentionPolicy(['audit_days' => 36500], $now))->auditCutoff(),
             (new RetentionPolicy(['audit_days' => PHP_INT_MAX], $now))->auditCutoff()
         );
+        self::assertSame(
+            (new RetentionPolicy(['audit_days' => 36500], $now))->auditCutoff(),
+            (new RetentionPolicy(['audit_days' => str_repeat('9', 40)], $now))->auditCutoff()
+        );
     }
 
     public function testShippedDefaultsKeepAuditRowsForever(): void
@@ -66,7 +76,8 @@ final class RetentionPolicyTest extends TestCase
         $config = (string) file_get_contents(dirname(__DIR__, 2).'/Config/config.php');
 
         foreach (['OAUTH_DAYS' => 30, 'UNUSED_CLIENT_DAYS' => 7, 'IDEMPOTENCY_DAYS' => 30, 'AUDIT_DAYS' => 0] as $name => $days) {
-            self::assertStringContainsString("env('MCP_SERVER_RETENTION_".$name."', ".$days.')', $config);
+            // No cast: it would turn "30days" into 30 before RetentionPolicy can reject it.
+            self::assertStringContainsString("=> env('MCP_SERVER_RETENTION_".$name."', ".$days.')', $config);
         }
     }
 }

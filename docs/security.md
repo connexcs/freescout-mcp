@@ -67,7 +67,7 @@ OAuth uses the same request context and database permission scopes, so it does n
 - Redirects must be HTTPS, except HTTP loopback callbacks on `localhost`, `127.0.0.1`, or `::1`. The callback hostname is shown on consent, with a separate loopback warning.
 - CIMD URLs must be HTTPS document paths. Fetches reject credentials, query/fragment components, IP literals, private/reserved DNS results, redirects, oversized bodies, invalid TLS, and mismatched document identities. DNS answers are pinned for the request to limit rebinding.
 - DCR remains optional and can be disabled after clients migrate to CIMD. It creates public clients without secrets.
-- Registration bodies are limited to 16 KB. For both DCR and CIMD, only known metadata fields are stored, with bounded lengths and at most 20 redirect URIs.
+- Registration bodies over 16 KB are rejected and not stored. FreeScout reads JSON bodies into memory before the module can check them, so set a request body limit in the web server (nginx `client_max_body_size`, Apache `LimitRequestBody`) to bound memory use; PHP's `post_max_size` does not limit these bodies. For both DCR and CIMD, only known metadata fields are stored, with bounded lengths and at most 20 redirect URIs.
 - RFC 7009 revocation is non-oracular. Revoking a refresh token or a connection in FreeScout revokes its entire token family.
 
 ## Mutation controls
