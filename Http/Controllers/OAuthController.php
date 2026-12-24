@@ -175,7 +175,8 @@ final class OAuthController extends Controller
             if ('' === $clientId || '' === $resource || !hash_equals($this->configuration->resource(), $resource)) {
                 throw new OAuthException('invalid_request', 'client_id and the exact MCP resource are required.');
             }
-            $this->clients->resolve($clientId);
+            // This endpoint is unauthenticated: never fetch client metadata from here.
+            $this->clients->find($clientId);
             if ('authorization_code' === $grant) {
                 $result = $this->tokens->exchangeCode(
                     $this->stringValue($request->input('code', '')), $clientId,

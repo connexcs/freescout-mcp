@@ -65,7 +65,9 @@ OAuth uses the same request context and database permission scopes, so it does n
 - Only authorization-code and refresh-token grants for public clients are accepted. S256 PKCE, exact redirect matching, and the exact MCP resource are mandatory.
 - Authorization responses include `iss`; discovery advertises issuer-response validation support.
 - Redirects must be HTTPS, except HTTP loopback callbacks on `localhost`, `127.0.0.1`, or `::1`. The callback hostname is shown on consent, with a separate loopback warning.
-- CIMD URLs must be HTTPS document paths. Fetches reject credentials, query/fragment components, IP literals, private/reserved DNS results, redirects, oversized bodies, invalid TLS, and mismatched document identities. DNS answers are pinned for the request to limit rebinding.
+- CIMD URLs must be HTTPS document paths. Fetches reject credentials, query/fragment components, IP literals, non-public DNS results, redirects, oversized bodies, invalid TLS, and mismatched document identities. DNS answers are pinned for the request to limit rebinding.
+- CIMD metadata is fetched and refreshed only from the authorization step, which requires a signed-in FreeScout user. The unauthenticated token and revocation endpoints never make outbound requests; the token endpoint accepts only clients that are already stored.
+- A CIMD fetch is refused if any DNS answer is non-public, or if there are more than 16 answers. Rejected IPv4 classes are private, loopback, link-local, carrier-grade NAT, protocol-assignment, documentation, benchmarking, multicast, and reserved ranges. Rejected IPv6 classes are everything outside global unicast (including loopback, unique-local, link-local, multicast, discard, and local-use NAT64), plus protocol assignments (including Teredo) and documentation ranges. IPv4-mapped, IPv4-compatible, NAT64 (`64:ff9b::/96`), and 6to4 addresses are judged by the IPv4 address they embed.
 - DCR remains optional and can be disabled after clients migrate to CIMD. It creates public clients without secrets.
 - RFC 7009 revocation is non-oracular. Revoking a refresh token or a connection in FreeScout revokes its entire token family.
 
