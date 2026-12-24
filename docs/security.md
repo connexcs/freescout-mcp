@@ -76,3 +76,13 @@ Mutation tools require both the environment gate and administrator switch. Autho
 Audit rows contain actor ID, token ID, tool, target, outcome, idempotency key, error classification, and bounded metadata such as body length or recipient count. They do not contain bearer credentials, note text, draft text, or recipient addresses. Audit-storage failure aborts a successful mutation so an unaudited write cannot commit.
 
 Scope-denied mutation attempts are recorded as `denied` with `insufficient_scope`, using only the same safe metadata allowlist.
+
+## Release authenticity
+
+`mcpserver:upgrade` and **Update Now** check each release before unpacking it:
+
+- The SHA-256 file is hosted in the same GitHub release as the ZIP. It detects a corrupted download, not a malicious release.
+- The Ed25519 signature covers the exact bytes of the ZIP and must match a public key in `Upgrade/release-signing-keys.php` of the installed version. When that list has a key, a missing or invalid signature, or a missing PHP `sodium` extension, stops the update before extraction.
+- When the list is empty, only the checksum is verified and the update log says the release was not signature-verified. Anyone able to publish release assets could then run code on installations that update.
+
+A signature does not protect against theft of the signing key, a malicious change merged and released by the maintainers, or a compromised release build, because the workflow signs what it built. The first installation, manual upgrades, and the update that first introduces a key are not covered by the updater's signature check. An attacker who controls releases can also withhold updates. See [Release signing](release.md#release-signing) for key handling.

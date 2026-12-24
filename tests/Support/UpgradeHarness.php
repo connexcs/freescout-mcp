@@ -4,6 +4,7 @@ namespace Modules\McpServer\Tests\Support;
 
 use Modules\McpServer\Upgrade\PackageVerifier;
 use Modules\McpServer\Upgrade\Release;
+use Modules\McpServer\Upgrade\ReleaseSignature;
 use Modules\McpServer\Upgrade\UpdateChecker;
 use Modules\McpServer\Upgrade\Upgrader;
 use Modules\McpServer\Upgrade\UpgradeService;
@@ -56,6 +57,7 @@ final class UpgradeHarness
             $this->source,
             $this->http,
             new PackageVerifier(),
+            new ReleaseSignature([]),
             $this->runner,
             $this->module,
             $this->root.'/storage/app/mcpserver/upgrade',

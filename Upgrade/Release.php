@@ -10,7 +10,8 @@ final class Release
         public readonly string $zipUrl,
         public readonly string $checksumUrl,
         public readonly string $pageUrl,
-        public readonly string $notes
+        public readonly string $notes,
+        public readonly ?string $signatureUrl = null
     ) {
     }
 
