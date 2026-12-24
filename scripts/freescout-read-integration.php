@@ -191,6 +191,17 @@ $cursorPage = $readTools->searchTickets(['limit' => 1, 'cursor' => $firstPage['n
 if ([$ticketLimited] !== array_column($firstPage['items'], 'id') || [$ticketA] !== array_column($secondPage['items'], 'id') || $secondPage['items'] !== $cursorPage['items'] || null !== $secondPage['next_page']) {
     throw new \RuntimeException('Authorized numbered/cursor traversal failed.');
 }
+// A deep page past the scan limit is rejected, while a page filled in time still succeeds.
+$scanLimit = config('mcpserver.search_scan_limit');
+config(['mcpserver.search_scan_limit' => 1]);
+if ($firstPage != $readTools->searchTickets(['limit' => 1, 'page' => 1])) { throw new \RuntimeException('Scan limit changed a filled page.'); }
+$scanRejected = false;
+try { $readTools->searchTickets(['limit' => 1, 'page' => 2]); } catch (\Mcp\Exception\ToolCallException $exception) {
+    if (\Modules\McpServer\Support\AuthorizedPage::SCAN_LIMIT !== $exception->getMessage()) { throw $exception; }
+    $scanRejected = true;
+}
+if (!$scanRejected) { throw new \RuntimeException('Search scan limit was not enforced.'); }
+config(['mcpserver.search_scan_limit' => $scanLimit]);
 $mailboxes = $repository->mailboxes(25, null);
 if (1 !== count($mailboxes['items']) || $mailboxA !== $mailboxes['items'][0]['id']) {
     throw new \RuntimeException('Mailbox authorization failed.');
@@ -526,6 +537,53 @@ foreach (['freescout_add_note', 'freescout_update_ticket', 'freescout_create_dra
         throw new \RuntimeException('Enabled mutation catalogue is missing '.$toolName.'.');
     }
 }
+// Visibility scans spanning several batches must agree with direct ticket authorization.
+$scanCustomer = \DB::table('customers')->insertGetId(['first_name' => 'Scan', 'last_name' => 'Customer', 'company' => null, 'created_at' => $now, 'updated_at' => $now]);
+$scanTickets = [];
+for ($i = 0; $i < 450; ++$i) {
+    $scanTickets[] = \DB::table('conversations')->insertGetId(['number' => 5000 + $i, 'subject' => 'Scan '.$i, 'customer_email' => 'scan@example.test', 'preview' => '', 'mailbox_id' => $mailboxA, 'user_id' => $i % 2 ? $userA : $limited, 'customer_id' => $scanCustomer, 'created_by_user_id' => $userA, 'last_reply_at' => $now, 'created_at' => $now, 'updated_at' => $now]);
+}
+// The policy allows at most the two oldest tickets, so every newer batch is scanned and denied first.
+$scanAllowed = [];
+\Gate::before(function ($user, $ability, $arguments) use ($scanTickets, &$scanAllowed) {
+    $id = isset($arguments[0]->id) && $arguments[0] instanceof \App\Conversation ? (int) $arguments[0]->id : 0;
+    return in_array($id, $scanTickets, true) && !in_array($id, $scanAllowed, true) ? false : null;
+});
+$scanTags = [];
+foreach (['every' => $scanTickets, 'denied' => array_slice($scanTickets, 2), 'oldest' => [$scanTickets[0]], 'second' => [$scanTickets[1]], 'other-mailbox' => [$ticketB]] as $name => $tickets) {
+    $scanTags[$name] = \DB::table('tags')->insertGetId(['name' => 'scan-'.$name, 'counter' => 0]);
+    foreach ($tickets as $ticket) { \DB::table('conversation_tag')->insert(['conversation_id' => $ticket, 'tag_id' => $scanTags[$name]]); }
+}
+$call = static function ($object, string $method, ...$arguments) {
+    $reflection = new \ReflectionMethod($object, $method); $reflection->setAccessible(true);
+    return $reflection->invoke($object, ...$arguments);
+};
+$scanHydrated = 0;
+\Event::listen('eloquent.retrieved: App\Conversation', function () use (&$scanHydrated) { ++$scanHydrated; });
+foreach ([$userA, $limited, $noAccess, $admin] as $scanUser) {
+    foreach ([array_slice($scanTickets, 0, 2), []] as $scanAllowed) {
+        $setUser($scanUser);
+        $expected = [];
+        foreach ($scanTags as $tagId) {
+            foreach (\DB::table('conversation_tag')->where('tag_id', $tagId)->pluck('conversation_id') as $ticket) {
+                if (null !== $repository->ticket((int) $ticket)) { $expected[$tagId] = true; break; }
+            }
+        }
+        foreach ([$repository, $mutationRepository] as $scanRepository) {
+            $actual = $call($scanRepository, 'visibleTagIds', array_values($scanTags)); ksort($actual);
+            if ($expected !== $actual) { throw new \RuntimeException('Batched tag visibility differs from ticket authorization.'); }
+        }
+        foreach ($scanTags as $tagId) {
+            if (isset($expected[$tagId]) !== $call($mutationRepository, 'tagVisibleToUser', $tagId)) { throw new \RuntimeException('Single tag visibility differs from ticket authorization.'); }
+        }
+        $customerVisible = isset($expected[$scanTags['every']]);
+        if ($customerVisible !== (null !== $call($mutationRepository, 'authorizedCustomer', $scanCustomer))) { throw new \RuntimeException('Customer visibility differs from ticket authorization.'); }
+    }
+}
+// A visible newest ticket must end the scan within its first batch.
+$setUser($userA); $scanAllowed = $scanTickets; $scanHydrated = 0;
+if (!$call($mutationRepository, 'tagVisibleToUser', $scanTags['every'])) { throw new \RuntimeException('Visible tag was not found.'); }
+if ($scanHydrated < 1 || $scanHydrated > 200) { throw new \RuntimeException('Visibility scan loaded '.$scanHydrated.' tickets instead of one batch.'); }
 $app['blade.compiler']->compile(dirname(__DIR__).'/Resources/views/settings.blade.php');
 
 fwrite(STDOUT, "FreeScout role isolation, enumeration resistance, scope enforcement, mutations, and audit redaction passed.\n");

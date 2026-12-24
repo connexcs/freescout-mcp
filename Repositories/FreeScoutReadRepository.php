@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Schema;
 use Mcp\Exception\ToolCallException;
 use Modules\McpServer\Contracts\ReadRepository;
 use Modules\McpServer\Security\McpRequestContext;
+use Modules\McpServer\Support\KeysetScan;
 use Modules\McpServer\Support\PageCursor;
 use Modules\McpServer\Support\AuthorizedPage;
 use Modules\McpServer\Support\ThreadBodyText;
@@ -71,18 +72,12 @@ final class FreeScoutReadRepository implements ReadRepository
             });
         }
         $this->applyCursor($builder, $cursor);
-        $candidates = function () use ($builder) {
-            $before = null;
-            do {
-                $chunk = clone $builder;
-                if (null !== $before) { $chunk->where('conversations.id', '<', $before); }
-                $batch = $chunk->orderBy('conversations.id', 'desc')->limit(200)->get();
-                foreach ($batch as $conversation) { yield $conversation; }
-                if ($batch->isEmpty()) { break; }
-                $before = (int) $batch->last()->id;
-            } while (200 === $batch->count());
-        };
-        $page = AuthorizedPage::select($candidates(), function ($conversation) { return $this->user()->can('view', $conversation); }, $limit, (($filters['page'] ?? 1) - 1) * $limit);
+        $candidates = KeysetScan::rows(function ($last, int $size) use ($builder) {
+            $chunk = clone $builder;
+            if (null !== $last) { $chunk->where('conversations.id', '<', (int) $last->id); }
+            return $chunk->orderBy('conversations.id', 'desc')->limit($size)->get();
+        });
+        $page = AuthorizedPage::select($candidates, function ($conversation) { return $this->user()->can('view', $conversation); }, $limit, (($filters['page'] ?? 1) - 1) * $limit, (int) config('mcpserver.search_scan_limit', 5000));
         $hasMore = $page['has_more']; $rows = collect($page['rows']);
         $tagMap = $this->tagsAvailable() ? $this->tagsForTickets($rows->pluck('id')->map(function ($id) { return (int) $id; })->all()) : [];
         $result = ['items' => $rows->map(function ($conversation) use ($tagMap) { return $this->serializeTicket($conversation, $tagMap[(int) $conversation->id] ?? []); })->values()->all(), 'next_cursor' => $hasMore && $rows->isNotEmpty() ? PageCursor::encode((int) $rows->last()->id) : null];
@@ -193,15 +188,25 @@ final class FreeScoutReadRepository implements ReadRepository
     private function visibleTagIds(array $tagIds): array
     {
         if (!$tagIds) { return []; }
-        $conversations = $this->conversationQuery()
-            ->join('conversation_tag', 'conversation_tag.conversation_id', '=', 'conversations.id')
-            ->whereIn('conversation_tag.tag_id', $tagIds)
-            ->get(['conversations.*', 'conversation_tag.tag_id as mcp_tag_id']);
-        $visible = [];
-        foreach ($conversations as $conversation) {
-            if ($this->user()->can('view', $conversation)) {
-                $visible[(int) $conversation->mcp_tag_id] = true;
+        $remaining = array_fill_keys($tagIds, true); $visible = [];
+        $rows = KeysetScan::rows(function ($last, int $size) use (&$remaining) {
+            $query = $this->conversationQuery()
+                ->join('conversation_tag', 'conversation_tag.conversation_id', '=', 'conversations.id')
+                ->whereIn('conversation_tag.tag_id', array_keys($remaining))
+                ->select('conversations.*', 'conversation_tag.tag_id as mcp_tag_id');
+            if (null !== $last) {
+                // A conversation's tags can span two batches, so the keyset is (conversation, tag).
+                $query->where('conversations.id', '<=', (int) $last->id)->where(function ($after) use ($last) {
+                    $after->where('conversations.id', '<', (int) $last->id)->orWhere('conversation_tag.tag_id', '<', (int) $last->mcp_tag_id);
+                });
             }
+            return $query->orderBy('conversations.id', 'desc')->orderBy('conversation_tag.tag_id', 'desc')->limit($size)->get();
+        });
+        foreach ($rows as $conversation) {
+            $tagId = (int) $conversation->mcp_tag_id;
+            if (!isset($remaining[$tagId]) || !$this->user()->can('view', $conversation)) { continue; }
+            $visible[$tagId] = true; unset($remaining[$tagId]);
+            if (!$remaining) { break; }
         }
         return $visible;
     }
