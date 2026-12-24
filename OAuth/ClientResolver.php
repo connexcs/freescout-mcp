@@ -80,20 +80,7 @@ final class ClientResolver
 
     private function validMetadataUrl(string $url): bool
     {
-        if (strlen($url) > 2048 || 1 === preg_match('/[\x00-\x20\x7f]/', $url)) {
-            return false;
-        }
-        $parts = parse_url($url);
-
-        return false !== $parts
-            && 'https' === strtolower((string) ($parts['scheme'] ?? ''))
-            && !empty($parts['host'])
-            && !isset($parts['user'], $parts['pass'], $parts['query'], $parts['fragment'])
-            && !isset($parts['port'])
-            && isset($parts['path'])
-            && '/' !== $parts['path']
-            && false === strpos($parts['path'], '/../')
-            && false === strpos($parts['path'], '/./');
+        return ClientMetadataUrl::isValid($url);
     }
 
     /** @return array<string, mixed> */
