@@ -90,6 +90,13 @@ jobs:
           DB_DATABASE: mcpserver_tag_concurrency_test
           DB_USERNAME: root
           DB_PASSWORD: local-test
+      # Covers OAuth code replay, rotation, reuse detection and revocation, which the
+      # PHPUnit suite cannot reach because it has no database. Needs in-memory SQLite.
+      - run: php scripts/freescout-oauth-integration.php /tmp/freescout-tag-test
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
 
   tag-concurrency-postgres:
     runs-on: ubuntu-latest

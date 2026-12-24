@@ -228,6 +228,10 @@ final class OAuthTokenService
 
     private function revokeFamily(string $family): void
     {
+        // Lock the family before revoking it. A refresh that is rotating one of its tokens holds
+        // that row, so this waits for it to commit. The UPDATE is then a new statement and sees
+        // the pair that refresh issued; under PostgreSQL READ COMMITTED a single UPDATE would not.
+        McpOAuthToken::where('family_id', $family)->lockForUpdate()->pluck('id');
         McpOAuthToken::where('family_id', $family)->whereNull('revoked_at')->update(['revoked_at' => Carbon::now()]);
     }
 
