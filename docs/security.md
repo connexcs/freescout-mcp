@@ -35,7 +35,8 @@ Every request validates `Host` against `APP_URL` plus `MCP_SERVER_ALLOWED_HOSTS`
 
 ## Abuse controls
 
-- Failed authentication is limited by source IP, defaulting to 30 attempts per minute.
+- Failed authentication is limited by source IP, defaulting to 30 attempts per minute. The token is checked first, so a valid token is still accepted when other clients sharing its address have reached this limit; further missing, malformed, or invalid tokens receive `429`.
+- Behind a reverse proxy, source-IP limits need FreeScout to trust that proxy. See [Client IP addresses](reverse-proxy.md#client-ip-addresses).
 - Authenticated traffic is limited by token ID, defaulting to 120 requests per minute.
 - Rejections return JSON-RPC-shaped errors with `Cache-Control: no-store`.
 - `401` responses include a Bearer challenge, protected-resource metadata URL, and the scope clients should request (`mcp:read`, plus `mcp:write` when write tools are enabled), but never disclose whether a selector, secret, user, expiry, revocation, or policy check failed.
