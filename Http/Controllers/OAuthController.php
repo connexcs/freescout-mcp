@@ -12,6 +12,8 @@ use Modules\McpServer\OAuth\OAuthTokenService;
 
 final class OAuthController extends Controller
 {
+    private const MAX_REGISTRATION_BYTES = 16384;
+
     private $clients;
     private $validator;
     private $tokens;
@@ -36,6 +38,9 @@ final class OAuthController extends Controller
             abort(404);
         }
         try {
+            if (strlen((string) $request->getContent()) > self::MAX_REGISTRATION_BYTES) {
+                throw new OAuthException('invalid_client_metadata', 'Client metadata must not exceed 16 KB.');
+            }
             $payload = $request->json()->all();
             if (!is_array($payload)) {
                 throw new OAuthException('invalid_client_metadata', 'A JSON client metadata object is required.');

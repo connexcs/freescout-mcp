@@ -67,6 +67,7 @@ OAuth uses the same request context and database permission scopes, so it does n
 - Redirects must be HTTPS, except HTTP loopback callbacks on `localhost`, `127.0.0.1`, or `::1`. The callback hostname is shown on consent, with a separate loopback warning.
 - CIMD URLs must be HTTPS document paths. Fetches reject credentials, query/fragment components, IP literals, private/reserved DNS results, redirects, oversized bodies, invalid TLS, and mismatched document identities. DNS answers are pinned for the request to limit rebinding.
 - DCR remains optional and can be disabled after clients migrate to CIMD. It creates public clients without secrets.
+- Registration bodies are limited to 16 KB. For both DCR and CIMD, only known metadata fields are stored, with bounded lengths and at most 20 redirect URIs.
 - RFC 7009 revocation is non-oracular. Revoking a refresh token or a connection in FreeScout revokes its entire token family.
 
 ## Mutation controls
@@ -76,3 +77,7 @@ Mutation tools require both the environment gate and administrator switch. Autho
 Audit rows contain actor ID, token ID, tool, target, outcome, idempotency key, error classification, and bounded metadata such as body length or recipient count. They do not contain bearer credentials, note text, draft text, or recipient addresses. Audit-storage failure aborts a successful mutation so an unaudited write cannot commit.
 
 Scope-denied mutation attempts are recorded as `denied` with `insufficient_scope`, using only the same safe metadata allowlist.
+
+## Data retention
+
+Expired OAuth data, unused dynamically registered clients, and completed idempotency rows stay in the database until an operator runs `php artisan mcpserver:prune`; schedule it as described in [Pruning old data](configuration.md#pruning-old-data). Token families are removed only as a whole, so refresh-token reuse detection keeps working for every live connection. Audit rows are kept forever unless `MCP_SERVER_RETENTION_AUDIT_DAYS` is set.
