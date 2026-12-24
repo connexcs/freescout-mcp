@@ -612,15 +612,21 @@ final class FreeScoutMutationRepository implements MutationRepository
         if (\Schema::hasColumn('conversations', 'cc')) { $known[] = $conversation->getCcArray(); }
         if (\Schema::hasColumn('conversations', 'bcc')) { $known[] = $conversation->getBccArray(); }
         // Drafts are excluded so that an unsent draft cannot introduce a new recipient.
-        $threads = Thread::where('conversation_id', $conversation->id)
+        // Read in batches and keep only distinct addresses, so a long ticket costs bounded memory.
+        $known = array_values(array_unique(array_merge(...$known)));
+        Thread::where('conversation_id', $conversation->id)
             ->where('state', Thread::STATE_PUBLISHED)
-            ->get(['id', 'to', 'cc', 'bcc']);
-        foreach ($threads as $thread) {
-            $known[] = $thread->getToArray();
-            $known[] = $thread->getCcArray();
-            $known[] = $thread->getBccArray();
-        }
-        \Modules\McpServer\Support\RecipientRestriction::assertKnown($requested, array_merge(...$known));
+            ->select(['id', 'to', 'cc', 'bcc'])
+            ->chunkById(200, function ($threads) use (&$known) {
+                $batch = [$known];
+                foreach ($threads as $thread) {
+                    $batch[] = $thread->getToArray();
+                    $batch[] = $thread->getCcArray();
+                    $batch[] = $thread->getBccArray();
+                }
+                $known = array_values(array_unique(array_merge(...$batch)));
+            });
+        \Modules\McpServer\Support\RecipientRestriction::assertKnown($requested, $known);
     }
 
     private function draftAuthor(?int $authorUserId, Mailbox $mailbox): User
