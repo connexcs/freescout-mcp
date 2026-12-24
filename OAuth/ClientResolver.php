@@ -7,6 +7,8 @@ use Modules\McpServer\Entities\McpOAuthClient;
 
 final class ClientResolver
 {
+    private const MAX_DNS_ANSWERS = 16;
+
     private $validator;
 
     public function __construct(ClientMetadataValidator $validator)
@@ -14,12 +16,31 @@ final class ClientResolver
         $this->validator = $validator;
     }
 
-    public function resolve(string $clientId): McpOAuthClient
+    /**
+     * Look up an already stored client without any DNS or HTTP activity.
+     *
+     * Unauthenticated endpoints must use this instead of resolve(). A stale CIMD
+     * record is returned as is: its metadata is refreshed at the next authorization.
+     */
+    public function find(string $clientId): McpOAuthClient
     {
-        $record = McpOAuthClient::where('client_id_hash', hash('sha256', $clientId))->first();
-        if (null !== $record && !hash_equals((string) $record->client_id, $clientId)) {
+        $record = $this->lookup($clientId);
+        if (null === $record) {
             throw new OAuthException('invalid_client', 'Unknown client_id.');
         }
+
+        return $record;
+    }
+
+    /**
+     * Return a stored client, fetching or refreshing its metadata document if needed.
+     *
+     * This makes outbound requests to a caller-chosen host, so only call it for an
+     * authenticated FreeScout user.
+     */
+    public function resolve(string $clientId): McpOAuthClient
+    {
+        $record = $this->lookup($clientId);
         if (null !== $record && ('cimd' !== $record->source || $this->cacheIsFresh($record))) {
             return $record;
         }
@@ -30,6 +51,16 @@ final class ClientResolver
         $metadata = $this->validator->validate($this->fetch($clientId), $clientId);
 
         return $this->store($metadata, 'cimd', $record);
+    }
+
+    private function lookup(string $clientId): ?McpOAuthClient
+    {
+        $record = McpOAuthClient::where('client_id_hash', hash('sha256', $clientId))->first();
+        if (null !== $record && !hash_equals((string) $record->client_id, $clientId)) {
+            throw new OAuthException('invalid_client', 'Unknown client_id.');
+        }
+
+        return $record;
     }
 
     /** @param array<string, mixed> $metadata */
@@ -92,10 +123,14 @@ final class ClientResolver
         }
 
         $answers = dns_get_record($host, DNS_A | DNS_AAAA);
+        $answers = is_array($answers) ? $answers : [];
+        if (count($answers) > self::MAX_DNS_ANSWERS) {
+            throw new OAuthException('invalid_client', 'Client metadata hostname resolved to too many addresses.');
+        }
         $addresses = [];
-        foreach (is_array($answers) ? $answers : [] as $answer) {
+        foreach ($answers as $answer) {
             $ip = $answer['ip'] ?? $answer['ipv6'] ?? null;
-            if (!is_string($ip) || false === filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+            if (!is_string($ip) || !PublicAddress::isPublic($ip)) {
                 throw new OAuthException('invalid_client', 'Client metadata resolved to a non-public address.');
             }
             $addresses[] = false !== strpos($ip, ':') ? '['.$ip.']' : $ip;
