@@ -508,6 +508,97 @@ if (!str_contains(\App\Thread::findOrFail($withRecipient['thread_id'])->body, '<
     throw new \RuntimeException('Markdown draft with an explicit recipient failed on an empty ticket.');
 }
 
+// Recipient restriction: each address below exists in exactly one place, so every lookup source is proved separately.
+$restrictedCustomer = \DB::table('customers')->insertGetId(['first_name' => 'Restricted', 'last_name' => 'Customer', 'created_at' => $now, 'updated_at' => $now]);
+\DB::table('emails')->insert(['customer_id' => $restrictedCustomer, 'email' => 'customer-alias@example.test']);
+$restrictedTicket = \DB::table('conversations')->insertGetId([
+    'number' => 1001, 'mailbox_id' => $mailboxA, 'user_id' => $userA, 'customer_id' => $restrictedCustomer, 'created_by_user_id' => $userA,
+    'customer_email' => 'ticket-customer@example.test', 'cc' => json_encode(['ticket-cc@example.test']), 'bcc' => json_encode(['ticket-bcc@example.test']),
+    'created_at' => $now, 'updated_at' => $now,
+]);
+$insertThread = static function (int $ticketId, int $state, array $recipients) use ($userA) {
+    $thread = new \App\Thread();
+    $thread->conversation_id = $ticketId; $thread->type = \App\Thread::TYPE_MESSAGE; $thread->state = $state;
+    $thread->source_via = \App\Thread::PERSON_USER; $thread->created_by_user_id = $userA; $thread->body = 'Recipient fixture';
+    $thread->setTo($recipients['to']); $thread->setCc($recipients['cc']); $thread->setBcc($recipients['bcc']);
+    $thread->save();
+    return (int) $thread->id;
+};
+$insertThread($restrictedTicket, \App\Thread::STATE_PUBLISHED, ['to' => ['thread-to@example.test', 'thread-to-2@example.test'], 'cc' => ['thread-cc@example.test'], 'bcc' => ['thread-bcc@example.test']]);
+$insertThread($restrictedTicket, \App\Thread::STATE_DRAFT, ['to' => ['draft-to@example.test'], 'cc' => ['draft-cc@example.test'], 'bcc' => ['draft-bcc@example.test']]);
+$insertThread($ticketA, \App\Thread::STATE_PUBLISHED, ['to' => ['other-ticket@example.test'], 'cc' => [], 'bcc' => []]);
+// Stored values the accessors must also decode: mixed-case JSON, a bare address, an empty list and NULL.
+\DB::table('threads')->insert(['conversation_id' => $restrictedTicket, 'type' => \App\Thread::TYPE_CUSTOMER, 'state' => \App\Thread::STATE_PUBLISHED, 'to' => json_encode(['Mixed-Case@Example.TEST']), 'cc' => 'bare-address@example.test', 'bcc' => '[]']);
+\DB::table('threads')->insert(['conversation_id' => $restrictedTicket, 'type' => \App\Thread::TYPE_CUSTOMER, 'state' => \App\Thread::STATE_PUBLISHED, 'to' => null, 'cc' => null, 'bcc' => null]);
+$restrictionKey = 0;
+$draftTo = static function (array $recipients) use ($mutationTools, $restrictedTicket, &$restrictionKey) {
+    $result = $mutationTools->createDraftReply(['ticket_id' => $restrictedTicket, 'body' => 'Restricted draft', 'idempotency_key' => 'restrict-integration-'.++$restrictionKey] + $recipients);
+    return \App\Thread::findOrFail($result['thread_id']);
+};
+$assertRestricted = static function (callable $operation, string $message, string $case) use (&$sendEvents) {
+    $count = static function () { return [\DB::table('threads')->count(), \DB::table('conversations')->count(), \DB::table('customers')->count()]; };
+    $before = $count(); $eventsBefore = $sendEvents;
+    try {
+        $operation();
+    } catch (\Mcp\Exception\ToolCallException $exception) {
+        if ($message !== $exception->getMessage()) { throw $exception; }
+        if ($before !== $count() || $eventsBefore !== $sendEvents) { throw new \RuntimeException('A restricted call changed data: '.$case.'.'); }
+        return;
+    }
+    throw new \RuntimeException('Recipient restriction accepted '.$case.'.');
+};
+$accessors = ['to' => 'getToArray', 'cc' => 'getCcArray', 'bcc' => 'getBccArray'];
+$offTicket = \Modules\McpServer\Support\RecipientRestriction::NOT_ON_TICKET;
+$unknownCustomer = \Modules\McpServer\Support\RecipientRestriction::UNKNOWN_CUSTOMER;
+$rejectedAddresses = ['draft-to@example.test', 'draft-cc@example.test', 'draft-bcc@example.test', 'other-ticket@example.test', 'unknown@example.test'];
+
+\Queue::fake(); // Accepted replies below queue a delivery job; nothing may run it.
+config(['mcpserver.restrict_recipients' => true]);
+foreach (['ticket-customer', 'customer-alias', 'ticket-cc', 'ticket-bcc', 'thread-to', 'thread-to-2', 'thread-cc', 'thread-bcc', 'mixed-case', 'bare-address'] as $local) {
+    $address = $local.'@example.test';
+    foreach ($accessors as $field => $accessor) {
+        if ([$address] !== $draftTo([$field => [$address]])->{$accessor}()) { throw new \RuntimeException('Known recipient was not stored: '.$field.' '.$local.'.'); }
+    }
+}
+foreach ($rejectedAddresses as $address) {
+    foreach (array_keys($accessors) as $field) {
+        $assertRestricted(static function () use ($draftTo, $field, $address) { $draftTo([$field => ['thread-to@example.test', $address]]); }, $offTicket, $field.' '.$address);
+    }
+    foreach (['cc', 'bcc'] as $field) {
+        $assertRestricted(static function () use ($mutationTools, $restrictedTicket, $field, $address) {
+            $mutationTools->sendReply(['ticket_id' => $restrictedTicket, 'body' => 'Restricted reply', $field => [$address], 'confirm_send' => true, 'idempotency_key' => 'restrict-send-'.$field.'-'.md5($address)]);
+        }, $offTicket, 'reply '.$field.' '.$address);
+    }
+}
+// secret@example.test belongs to a customer this user cannot see; it must look the same as an unknown address.
+foreach (['unknown@example.test', 'secret@example.test'] as $address) {
+    $assertRestricted(static function () use ($mutationTools, $mailboxA, $address) {
+        $mutationTools->createTicket(['mailbox_id' => $mailboxA, 'subject' => 'Restricted', 'body' => 'Restricted ticket', 'customer_email' => $address, 'draft' => true, 'idempotency_key' => 'restrict-ticket-'.md5($address)]);
+    }, $unknownCustomer, 'ticket customer '.$address);
+}
+// Legacy schema: without conversation CC/BCC columns, thread recipients still count and unknown ones are still rejected.
+foreach (['cc', 'bcc'] as $column) { \DB::statement('ALTER TABLE conversations RENAME COLUMN '.$column.' TO legacy_'.$column); }
+if (\Schema::hasColumn('conversations', 'cc') || \Schema::hasColumn('conversations', 'bcc')) { throw new \RuntimeException('Legacy schema fixture still has conversation CC/BCC columns.'); }
+if (['thread-cc@example.test'] !== $draftTo(['cc' => ['thread-cc@example.test'], 'bcc' => []])->getCcArray()) { throw new \RuntimeException('Restriction failed without conversation CC/BCC columns.'); }
+foreach (['ticket-cc@example.test', 'draft-cc@example.test'] as $address) {
+    $assertRestricted(static function () use ($draftTo, $address) { $draftTo(['cc' => [$address]]); }, $offTicket, 'legacy cc '.$address);
+}
+foreach (['cc', 'bcc'] as $column) { \DB::statement('ALTER TABLE conversations RENAME COLUMN legacy_'.$column.' TO '.$column); }
+// Off (the default): the same addresses are accepted.
+config(['mcpserver.restrict_recipients' => false]);
+foreach ($rejectedAddresses as $address) {
+    foreach ($accessors as $field => $accessor) {
+        if ([$address] !== $draftTo([$field => [$address]])->{$accessor}()) { throw new \RuntimeException('Recipient handling changed while the restriction is off.'); }
+    }
+}
+if ($sendEvents) { throw new \RuntimeException('Recipient restriction checks scheduled a customer-visible send.'); }
+// Replies share the lookup.
+foreach ([[true, 'thread-cc@example.test'], [false, 'unknown@example.test']] as [$restricted, $address]) {
+    config(['mcpserver.restrict_recipients' => $restricted]);
+    $reply = $mutationTools->sendReply(['ticket_id' => $restrictedTicket, 'body' => 'Allowed reply', 'cc' => [$address], 'confirm_send' => true, 'idempotency_key' => 'restrict-reply-allowed-'.(int) $restricted]);
+    if ([$address] !== \App\Thread::findOrFail($reply['thread_id'])->getCcArray()) { throw new \RuntimeException('Allowed reply recipient was not stored.'); }
+}
+
 $setUser($limited);
 
 $provider = new \Modules\McpServer\Providers\McpServerServiceProvider($app);
@@ -528,4 +619,4 @@ foreach (['freescout_add_note', 'freescout_update_ticket', 'freescout_create_dra
 }
 $app['blade.compiler']->compile(dirname(__DIR__).'/Resources/views/settings.blade.php');
 
-fwrite(STDOUT, "FreeScout role isolation, enumeration resistance, scope enforcement, mutations, and audit redaction passed.\n");
+fwrite(STDOUT, "FreeScout role isolation, enumeration resistance, scope enforcement, mutations, recipient restriction, and audit redaction passed.\n");
