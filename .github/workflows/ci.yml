@@ -109,7 +109,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-          extensions: pdo_pgsql
+          extensions: pdo_pgsql, pdo_sqlite
           coverage: none
       - run: composer install --no-interaction --prefer-dist
       - run: git clone --depth 1 --branch 1.8.238 https://github.com/freescout-help-desk/freescout.git /tmp/freescout-tag-test
@@ -122,3 +122,8 @@ jobs:
           DB_DATABASE: mcpserver_tag_concurrency_test
           DB_USERNAME: postgres
           DB_PASSWORD: local-test
+      - run: php scripts/freescout-prune-integration.php /tmp/freescout-tag-test
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
