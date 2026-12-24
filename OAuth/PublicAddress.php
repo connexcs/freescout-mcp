@@ -15,6 +15,10 @@ final class PublicAddress
         ['100.64.0.0', 10],   // Carrier-grade NAT
         ['192.0.0.0', 24],    // IETF protocol assignments
         ['192.0.2.0', 24],    // Documentation
+        ['192.31.196.0', 24], // AS112 anycast
+        ['192.52.193.0', 24], // AMT anycast
+        ['192.88.99.0', 24],  // Deprecated 6to4 relay anycast
+        ['192.175.48.0', 24], // AS112 anycast
         ['198.18.0.0', 15],   // Benchmarking
         ['198.51.100.0', 24], // Documentation
         ['203.0.113.0', 24],  // Documentation

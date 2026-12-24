@@ -20,6 +20,8 @@ final class PublicAddressTest extends TestCase
         return self::table([
             '1.1.1.1', '8.8.8.8', '93.184.216.34',
             // Neighbours of rejected ranges.
+            '192.31.195.255', '192.31.197.0', '192.52.192.255', '192.52.194.0', '192.88.98.255', '192.88.100.0',
+            '192.175.47.255', '192.175.49.0',
             '100.63.255.255', '100.128.0.0', '192.0.1.0', '192.0.3.0', '198.17.255.255', '198.20.0.0',
             '198.51.99.255', '198.51.101.0', '203.0.112.255', '203.0.114.0', '223.255.255.255',
             '2606:4700:4700::1111', '2001:4860:4860::8888', '2001:200::1', '2a00:1450:4001:80b::200e',
@@ -40,6 +42,8 @@ final class PublicAddressTest extends TestCase
     public static function nonPublicAddresses(): array
     {
         return self::table([
+            // IANA special-purpose anycast blocks.
+            '192.31.196.0', '192.31.196.255', '192.52.193.1', '192.88.99.1', '192.175.48.1',
             // Not an address.
             '', 'localhost', '127.1', '2130706433', '[::1]', '1.1.1.1 ', 'fe80::1%eth0',
             // Private, loopback, link-local, unspecified.
