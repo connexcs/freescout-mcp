@@ -71,7 +71,7 @@ OAuth uses the same request context and database permission scopes, so it does n
 
 ## Mutation controls
 
-Mutation tools require both the environment gate and administrator switch. Authorization is re-evaluated after locking the ticket inside the transaction. Each request reserves a key scoped to token and tool; an exact retry returns the stored response, while reusing the key for different arguments is rejected. Failed operations roll back their reservation and domain changes.
+Mutation tools require both the environment gate and administrator switch. Authorization is re-evaluated after locking the ticket inside the transaction. Each request reserves a key scoped to tool and to the personal token or OAuth connection (token family), so refreshing an OAuth access token does not change the scope; an exact retry returns the stored response, while reusing the key for different arguments is rejected. Failed operations roll back their reservation and domain changes.
 
 Audit rows contain actor ID, token ID, tool, target, outcome, idempotency key, error classification, and bounded metadata such as body length or recipient count. They do not contain bearer credentials, note text, draft text, or recipient addresses. Audit-storage failure aborts a successful mutation so an unaudited write cannot commit.
 

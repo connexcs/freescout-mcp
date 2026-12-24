@@ -39,7 +39,7 @@ final class MutationExecutor implements MutationRunner
             throw new ToolCallException('The OAuth token does not grant mcp:write.');
         }
 
-        $tokenId = $principal->auditTokenId();
+        $scopeId = $principal->idempotencyScopeId();
         $hash = $this->codec->fingerprint(json_encode($this->canonicalize($requestData), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
 
         $mysqlTagMutation = 'freescout_set_ticket_tags' === $tool && 'mysql' === \DB::connection()->getDriverName();
@@ -48,9 +48,9 @@ final class MutationExecutor implements MutationRunner
             if ($mysqlTagMutation && \DB::transactionLevel() > 0) {
                 throw new ToolCallException(\Modules\McpServer\Support\TagEdit::OWN_TRANSACTION_REQUIRED);
             }
-            return \DB::transaction(function () use ($tool, $targetType, $targetId, $key, $safeMeta, $operation, $tokenId, $hash, $mysqlTagMutation) {
+            return \DB::transaction(function () use ($tool, $targetType, $targetId, $key, $safeMeta, $operation, $scopeId, $hash, $mysqlTagMutation) {
                 $this->configureTagTransaction($tool);
-                $record = McpIdempotency::where('token_id', $tokenId)
+                $record = McpIdempotency::where('token_id', $scopeId)
                     ->where('tool', $tool)
                     ->where('idempotency_key', $key)
                     ->lockForUpdate()
@@ -71,7 +71,7 @@ final class MutationExecutor implements MutationRunner
                 }
 
                 $record = McpIdempotency::create([
-                    'token_id' => $tokenId,
+                    'token_id' => $scopeId,
                     'tool' => $tool,
                     'idempotency_key' => $key,
                     'request_hash' => $hash,
