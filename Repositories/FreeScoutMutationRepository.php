@@ -11,6 +11,7 @@ use App\User;
 use Mcp\Exception\ToolCallException;
 use Modules\McpServer\Contracts\MutationRepository;
 use Modules\McpServer\Security\McpRequestContext;
+use Modules\McpServer\Support\KeysetScan;
 
 final class FreeScoutMutationRepository implements MutationRepository
 {
@@ -516,29 +517,55 @@ final class FreeScoutMutationRepository implements MutationRepository
 
         $query = Conversation::query()->where('customer_id', $customerId);
         $this->applyConversationAuthorization($query);
-        foreach ($query->get() as $conversation) {
+
+        return $this->anyConversationVisible($query) ? $customer : null;
+    }
+
+    /** Stop at the first conversation the native policy allows, loading one batch at a time. */
+    private function anyConversationVisible($query): bool
+    {
+        $rows = KeysetScan::rows(function ($last, int $size) use ($query) {
+            $chunk = clone $query;
+            if (null !== $last) { $chunk->where('conversations.id', '<', (int) $last->id); }
+            return $chunk->orderBy('conversations.id', 'desc')->limit($size)->get();
+        });
+        foreach ($rows as $conversation) {
             if ($this->user()->can('view', $conversation)) {
-                return $customer;
+                return true;
             }
         }
 
-        return null;
+        return false;
     }
 
-    /** Evaluate one catalogue batch in one query, retaining native conversation policy checks. */
+    /** Evaluate one catalogue batch together, retaining native conversation policy checks. */
     private function visibleTagIds(array $tagIds): array
     {
         if (!$tagIds) { return []; }
-        $query = Conversation::query()
-            ->join('conversation_tag as mcp_tag_visibility', 'mcp_tag_visibility.conversation_id', '=', 'conversations.id')
-            ->whereIn('mcp_tag_visibility.tag_id', $tagIds)
-            ->select('conversations.*', 'mcp_tag_visibility.tag_id as mcp_visibility_tag_id');
-        $this->applyConversationAuthorization($query);
-        $visible = []; $conversationAccess = [];
-        foreach ($query->get() as $conversation) {
-            $id = (int) $conversation->id;
-            if (!array_key_exists($id, $conversationAccess)) { $conversationAccess[$id] = $this->user()->can('view', $conversation); }
-            if ($conversationAccess[$id]) { $visible[(int) $conversation->mcp_visibility_tag_id] = true; }
+        $remaining = array_fill_keys($tagIds, true); $visible = [];
+        $rows = KeysetScan::rows(function ($last, int $size) use (&$remaining) {
+            $query = Conversation::query()
+                ->join('conversation_tag as mcp_tag_visibility', 'mcp_tag_visibility.conversation_id', '=', 'conversations.id')
+                ->whereIn('mcp_tag_visibility.tag_id', array_keys($remaining))
+                ->select('conversations.*', 'mcp_tag_visibility.tag_id as mcp_visibility_tag_id');
+            $this->applyConversationAuthorization($query);
+            if (null !== $last) {
+                // A conversation's tags can span two batches, so the keyset is (conversation, tag).
+                $query->where('conversations.id', '<=', (int) $last->id)->where(function ($after) use ($last) {
+                    $after->where('conversations.id', '<', (int) $last->id)->orWhere('mcp_tag_visibility.tag_id', '<', (int) $last->mcp_visibility_tag_id);
+                });
+            }
+            return $query->orderBy('conversations.id', 'desc')->orderBy('mcp_tag_visibility.tag_id', 'desc')->limit($size)->get();
+        });
+        $checkedId = null; $canView = false;
+        foreach ($rows as $conversation) {
+            $tagId = (int) $conversation->mcp_visibility_tag_id;
+            if (!isset($remaining[$tagId])) { continue; }
+            // Rows are ordered by conversation, so remembering the last decision is enough.
+            if ($checkedId !== (int) $conversation->id) { $checkedId = (int) $conversation->id; $canView = $this->user()->can('view', $conversation); }
+            if (!$canView) { continue; }
+            $visible[$tagId] = true; unset($remaining[$tagId]);
+            if (!$remaining) { break; }
         }
         return $visible;
     }
@@ -552,13 +579,8 @@ final class FreeScoutMutationRepository implements MutationRepository
                 ->where('conversation_tag.tag_id', $tagId);
         });
         $this->applyConversationAuthorization($query);
-        foreach ($query->get() as $conversation) {
-            if ($this->user()->can('view', $conversation)) {
-                return true;
-            }
-        }
 
-        return false;
+        return $this->anyConversationVisible($query);
     }
 
     /** @return object */

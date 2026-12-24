@@ -33,6 +33,7 @@ MCP_SERVER_OAUTH_CIMD_CACHE=3600
 | `MCP_SERVER_ALLOWED_ORIGINS` | empty | Exact comma-separated browser origins. CLI clients normally send no Origin and need no entry. |
 | `MCP_SERVER_MAX_BODY_BYTES` | `1048576` | Maximum MCP POST body size. |
 | `MCP_SERVER_MAX_TOOL_OUTPUT_BYTES` | `1048576` | Maximum JSON-encoded tool result size. |
+| `MCP_SERVER_SEARCH_SCAN_LIMIT` | `5000` | Maximum candidate tickets one `freescout_search_tickets` call may examine (clamped to 1,000–100,000). |
 | `MCP_SERVER_CATALOG_TTL_MS` | `300000` | Private per-user catalogue cache hint. |
 | `MCP_SERVER_RATE_LIMIT` | `120` | Authenticated requests per token per minute. |
 | `MCP_SERVER_AUTH_RATE_LIMIT` | `30` | Failed authentication attempts per source IP per minute. |
