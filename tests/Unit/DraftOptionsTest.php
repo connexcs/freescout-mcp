@@ -26,6 +26,43 @@ final class DraftOptionsTest extends TestCase
         self::assertSame('**plain** &lt;x&gt;', DraftBody::render('**plain** <x>', 'plain'));
     }
 
+    /** @dataProvider markdownImages */
+    public function testMarkdownImagesRenderOnlyTheirAltText(string $markdown, string $expected): void
+    {
+        self::assertSame($expected."\n", DraftBody::render($markdown, 'markdown'));
+    }
+
+    public static function markdownImages(): array
+    {
+        return [
+            'inline' => ['See ![a chart](https://images.example.test/a.png?d=1) here', '<p>See a chart here</p>'],
+            'empty alt' => ['See ![](https://images.example.test/a.png) here', '<p>See  here</p>'],
+            'title' => ['![chart](https://images.example.test/a.png "Hidden title")', '<p>chart</p>'],
+            'full reference' => ["![chart][ref]\n\n[ref]: https://images.example.test/a.png \"Hidden title\"", '<p>chart</p>'],
+            'shortcut reference' => ["![chart]\n\n[chart]: https://images.example.test/a.png", '<p>chart</p>'],
+            'inside link' => ['[![chart](https://images.example.test/a.png)](https://example.test/page)', '<p><a href="https://example.test/page">chart</a></p>'],
+            'nested image' => ['![outer ![inner](https://images.example.test/b.png)](https://images.example.test/a.png)', '<p>outer inner</p>'],
+            'link in alt' => ['![a [link](https://example.test/page)](https://images.example.test/a.png)', '<p>a link</p>'],
+            'data URI' => ['![pixel](data:image/png;base64,iVBORw0KGgo=)', '<p>pixel</p>'],
+            'protocol relative' => ['![pixel](//images.example.test/a.png)', '<p>pixel</p>'],
+            'formatted alt' => ["![**bold** `a < b`\nnext](https://images.example.test/a.png)", "<p>bold a &lt; b\nnext</p>"],
+            'HTML in alt' => ['![<img src=x>](https://images.example.test/a.png)', '<p>&lt;img src=x&gt;</p>'],
+            'raw inline HTML' => ['Raw <img src="https://images.example.test/a.png"> image', '<p>Raw &lt;img src="https://images.example.test/a.png"&gt; image</p>'],
+            'raw block HTML' => ['<img src="https://images.example.test/a.png">', '&lt;img src="https://images.example.test/a.png"&gt;'],
+        ];
+    }
+
+    public function testMarkdownWithoutImagesStillRenders(): void
+    {
+        $html = DraftBody::render("[docs](https://example.test/docs \"Docs\") **bold** *word* `![x](y)`\n\n- one\n\n1. first\n\n```\n![x](y)\n```", 'markdown');
+        self::assertStringContainsString('<a href="https://example.test/docs" title="Docs">docs</a>', $html);
+        self::assertStringContainsString('<strong>bold</strong> <em>word</em> <code>![x](y)</code>', $html);
+        self::assertStringContainsString("<ul>\n<li>one</li>\n</ul>", $html);
+        self::assertStringContainsString("<ol>\n<li>first</li>\n</ol>", $html);
+        self::assertStringContainsString("<pre><code>![x](y)\n</code></pre>", $html);
+        self::assertSame('![x](https://example.test/a.png)', DraftBody::render('![x](https://example.test/a.png)', 'plain'));
+    }
+
     public function testOmittedFieldsInheritAndExplicitFieldsReplaceOrClear(): void
     {
         $inherited = ['to' => ['TO@EXAMPLE.TEST'], 'cc' => ['cc@example.test'], 'bcc' => ['bcc@example.test']];

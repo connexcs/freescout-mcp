@@ -120,8 +120,10 @@ within the stated maximum; lookup work under locks remains bounded.
 `"markdown"`. Markdown uses CommonMark with raw HTML escaped, unsafe link schemes
 blocked, nesting capped at 20, and FreeScout's editor HTML purifier applied before
 storage. Paragraphs, lists, emphasis, inline code and fenced code blocks are supported.
-Code is escaped as text. Input is limited to 100,000 UTF-8 characters; rendered Markdown
-is limited to 500,000 bytes. No external model or attachment fetch is involved.
+Code is escaped as text. Images are not supported: each Markdown image is replaced with
+its alt text and its URL is discarded. Links are kept. Input is limited to 100,000
+UTF-8 characters; rendered Markdown is limited to 500,000 bytes. No external model or
+attachment fetch is involved.
 
 Each of `to`, `cc`, and `bcc` independently overrides recipients when supplied, with
 at most 50 validated addresses per field. Omitted TO inherits the latest published

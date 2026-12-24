@@ -57,8 +57,8 @@ final class MutationToolCatalogue
         $this->add($builder, 'freescout_create_draft_reply', 'Create draft reply', 'Create, but never send, a draft reply on an accessible ticket. No customer-visible action occurs.', [$this->tools, 'createDraftReply'], [
             'type' => 'object', 'properties' => [
                 'ticket_id' => ['type' => 'integer', 'minimum' => 1],
-                'body' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 100000, 'description' => 'Draft body; plain text by default.'],
-                'body_format' => ['type' => 'string', 'enum' => ['plain', 'markdown'], 'default' => 'plain'],
+                'body' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 100000, 'description' => 'Draft body; plain text by default. Images are not supported in markdown drafts.'],
+                'body_format' => ['type' => 'string', 'enum' => ['plain', 'markdown'], 'default' => 'plain', 'description' => 'Body format. In markdown, images are replaced with their alt text; links are kept.'],
                 'author_user_id' => $draftAuthor,
                 'to' => array_merge($this->emailList(), ['minItems' => 1]), 'cc' => $this->emailList(), 'bcc' => $this->emailList(), 'idempotency_key' => $idempotency,
             ], 'required' => ['ticket_id', 'body', 'idempotency_key'], 'additionalProperties' => false,
