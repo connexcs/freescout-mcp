@@ -26,8 +26,20 @@ final class ReadToolCatalogueTest extends TestCase
         foreach ($tools as $tool) {
             self::assertTrue($tool['annotations']['readOnlyHint']);
             self::assertFalse($tool['annotations']['destructiveHint']);
-            self::assertFalse($tool['annotations']['openWorldHint']);
         }
+        // Only lookups of internal records are closed-world; the rest return externally authored text.
+        self::assertSame([
+            'freescout_get_ticket' => true,
+            'freescout_get_ticket_context' => true,
+            'freescout_get_ticket_threads' => true,
+            'freescout_analyze_ticket' => true,
+            'freescout_search_tickets' => true,
+            'freescout_get_mailboxes' => false,
+            'freescout_search_customers' => true,
+            'freescout_search_users' => false,
+            'freescout_get_ticket_tags' => false,
+            'freescout_search_tags' => false,
+        ], array_combine($names, array_map(static fn (array $tool) => $tool['annotations']['openWorldHint'], $tools)));
     }
 
     public function testCallsToolAndReturnsStructuredContent(): void

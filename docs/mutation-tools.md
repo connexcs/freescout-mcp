@@ -35,6 +35,17 @@ Customer-visible operations create the published thread with the selected conver
 
 The confirmation argument is part of the idempotent request fingerprint. Clients must not retry a send with a new idempotency key after an uncertain response; reuse the original key so the server can replay the known result instead of initiating a second mutation.
 
+## Recipient restriction
+
+Ticket content is written by outside parties and can try to instruct the connected model; see [Prompt injection](security.md#prompt-injection). `confirm_send` is an argument the model supplies itself, so it is not evidence of human approval.
+
+Set `MCP_SERVER_RESTRICT_RECIPIENTS=true` (default `false`, recommended whenever write tools are enabled) to limit who write tools can address:
+
+- `cc` and `bcc` on `freescout_send_reply`, and `to`, `cc` and `bcc` on `freescout_create_draft_reply`, may contain only addresses already on the ticket: the ticket's customer email, that customer's other known emails, the ticket's current CC/BCC, and TO/CC/BCC of its published threads. Unsent drafts do not count. Comparison is case-insensitive.
+- `freescout_create_ticket` accepts a `customer_email` only when it belongs to an existing customer the authenticated user can access. No customer is created.
+
+Rejected calls change nothing, return a tool error that names the restriction, and are audited as `denied`. Omitted draft recipients are still inherited from the ticket. The restriction does not affect recipients a person enters in the FreeScout editor.
+
 ## Tags
 
 `freescout_set_ticket_tags` has replace semantics. It accepts existing tag names only; the MCP server deliberately does not create global tag definitions because permission to update a conversation does not imply permission to manage the global Tags catalogue. Unknown names are rejected.

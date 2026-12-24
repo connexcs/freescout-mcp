@@ -46,6 +46,14 @@ final class MutationToolCatalogueTest extends TestCase
             'freescout_create_ticket',
             'freescout_set_ticket_tags',
         ], array_column($tools, 'name'));
+        self::assertSame([
+            'freescout_add_note' => false,
+            'freescout_update_ticket' => false,
+            'freescout_create_draft_reply' => true,
+            'freescout_send_reply' => true,
+            'freescout_create_ticket' => true,
+            'freescout_set_ticket_tags' => false,
+        ], array_map(static fn (array $tool) => $tool['annotations']['openWorldHint'], $byName));
         self::assertFalse($byName['freescout_add_note']['annotations']['readOnlyHint']);
         self::assertTrue($byName['freescout_update_ticket']['annotations']['destructiveHint']);
         self::assertStringContainsString('never send', $byName['freescout_create_draft_reply']['description']);

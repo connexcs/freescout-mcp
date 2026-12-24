@@ -15,6 +15,7 @@ MCP_SERVER_CATALOG_TTL_MS=300000
 MCP_SERVER_RATE_LIMIT=120
 MCP_SERVER_AUTH_RATE_LIMIT=30
 MCP_SERVER_MUTATIONS_ENABLED=false
+MCP_SERVER_RESTRICT_RECIPIENTS=true
 MCP_SERVER_OAUTH_ENABLED=true
 MCP_SERVER_OAUTH_ISSUER=https://support.example.com
 MCP_SERVER_OAUTH_DCR_ENABLED=true
@@ -36,6 +37,7 @@ MCP_SERVER_OAUTH_CIMD_CACHE=3600
 | `MCP_SERVER_RATE_LIMIT` | `120` | Authenticated requests per token per minute. |
 | `MCP_SERVER_AUTH_RATE_LIMIT` | `30` | Failed authentication attempts per source IP per minute. |
 | `MCP_SERVER_MUTATIONS_ENABLED` | `false` | Environment gate for all write tools; the administrator UI gate must also be enabled. |
+| `MCP_SERVER_RESTRICT_RECIPIENTS` | `false` | Limits recipients chosen through write tools to addresses already on the ticket, and new tickets to existing customers. Recommended whenever write tools are enabled; see [Prompt injection](security.md#prompt-injection). |
 | `MCP_SERVER_TOKEN_PEPPER` | `APP_KEY` | Secret HMAC key for token verifiers and fingerprints. Changing it invalidates credentials. |
 | `MCP_SERVER_OAUTH_ENABLED` | `true` | Environment gate for OAuth; the administrator UI gate also applies. |
 | `MCP_SERVER_OAUTH_ISSUER` | `APP_URL` | Stable OAuth issuer. Use a public HTTPS URL outside local development. |
