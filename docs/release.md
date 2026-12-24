@@ -15,6 +15,8 @@ scripts/build-release.sh
 
 The build script installs production dependencies into a clean staging directory, creates `build/McpServer-<version>.zip`, writes its SHA-256 checksum, and validates the archive layout and manifest.
 
+The `Release` workflow also records a build provenance attestation for the ZIP. Check that a downloaded ZIP was built by this repository's workflow with `gh attestation verify McpServer-<version>.zip --repo connexcs/freescout-mcp`; releases published before attestation was added have none.
+
 ## Release checklist
 
 1. Update `CHANGELOG.md` and the version in `version.txt`, `module.json`, and `Config/config.php`.
