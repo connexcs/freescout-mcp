@@ -70,6 +70,20 @@ OAuth uses the same request context and database permission scopes, so it does n
 - DCR remains optional and can be disabled after clients migrate to CIMD. It creates public clients without secrets.
 - RFC 7009 revocation is non-oracular. Revoking a refresh token or a connection in FreeScout revokes its entire token family.
 
+## Prompt injection
+
+Subjects, message bodies, customer names and attachment names come from whoever sent the email. Read tools return that text to the connected model, which may follow instructions hidden in it. When write tools are also enabled, a crafted message could lead the model to disclose data from other tickets or send mail in the organisation's name, within the permissions of the connected FreeScout user.
+
+- `confirm_send: true` is supplied by the model. It prevents accidental sends but is **not** a human approval.
+- Read tools that return ticket, customer or Knowledge Base content, and write tools that send to or choose external recipients, advertise `openWorldHint: true`. Clients may use the hint when deciding whether to ask the user; the server cannot enforce that.
+- `MCP_SERVER_RESTRICT_RECIPIENTS=true` limits recipients to addresses already on the ticket and new tickets to existing customers. It is off by default for compatibility and is recommended whenever write tools are enabled. See [Recipient restriction](mutation-tools.md#recipient-restriction).
+
+The restriction narrows the risk but does not remove it. The sender of a malicious email, and anyone they copied, are already on that ticket and remain valid recipients, and existing customers can still receive new tickets. Operators should also:
+
+- keep write tools disabled unless they are needed, and grant OAuth clients only `mcp:read` where that is enough;
+- connect with a FreeScout user limited to the mailboxes the assistant needs;
+- configure the client to require a person's approval for `freescout_send_reply` and `freescout_create_ticket`, or use drafts and review them, including their recipients, in FreeScout before sending.
+
 ## Mutation controls
 
 Markdown drafts cannot embed images. Each image is replaced with its escaped alt text during rendering, so viewing or sending an MCP-authored draft does not request a model-supplied image URL. Links remain allowed, with unsafe schemes blocked; review link targets before sending a draft.

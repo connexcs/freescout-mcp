@@ -87,6 +87,7 @@ final class FreeScoutMutationRepository implements MutationRepository
         if (!$user->can('update', $conversation)) {
             throw new ToolCallException('Draft author cannot access this ticket.');
         }
+        $this->assertRecipientsAllowed($conversation, array_merge($to ?? [], $cc ?? [], $bcc ?? []));
         $outbound = Thread::where('conversation_id', $ticketId)->where('state', Thread::STATE_PUBLISHED)
             ->where('type', Thread::TYPE_MESSAGE)->where('source_via', Thread::PERSON_USER)
             ->whereNotNull('to')->where('to', '!=', '[]')->where('to', '!=', '')
@@ -140,6 +141,7 @@ final class FreeScoutMutationRepository implements MutationRepository
         if ('' === trim((string) $conversation->customer_email)) {
             throw new ToolCallException('Ticket has no reply recipient.');
         }
+        $this->assertRecipientsAllowed($conversation, array_merge($cc, $bcc));
 
         $customer = $conversation->customer;
         if (null === $customer) {
@@ -235,11 +237,15 @@ final class FreeScoutMutationRepository implements MutationRepository
             }
             $customer = Customer::getByEmail($customerEmail);
             if (null === $customer) {
+                if ($this->recipientsRestricted()) {
+                    throw new ToolCallException(\Modules\McpServer\Support\RecipientRestriction::UNKNOWN_CUSTOMER);
+                }
                 $customer = Customer::create($customerEmail);
             } else {
                 $customer = $this->authorizedCustomer((int) $customer->id);
                 if (null === $customer) {
-                    throw new ToolCallException('Customer not found.');
+                    // Same error as an unknown address, so restriction does not reveal hidden customers.
+                    throw new ToolCallException($this->recipientsRestricted() ? \Modules\McpServer\Support\RecipientRestriction::UNKNOWN_CUSTOMER : 'Customer not found.');
                 }
             }
         }
@@ -586,6 +592,41 @@ final class FreeScoutMutationRepository implements MutationRepository
         }
 
         return $user;
+    }
+
+    private function recipientsRestricted(): bool
+    {
+        return (bool) config('mcpserver.restrict_recipients', false);
+    }
+
+    /** @param string[] $requested Addresses supplied by the caller, not inherited ones. */
+    private function assertRecipientsAllowed(Conversation $conversation, array $requested): void
+    {
+        if (!$requested || !$this->recipientsRestricted()) {
+            return;
+        }
+        $known = [[$conversation->customer_email]];
+        if (null !== $conversation->customer) {
+            $known[] = $conversation->customer->emails->pluck('email')->all();
+        }
+        if (\Schema::hasColumn('conversations', 'cc')) { $known[] = $conversation->getCcArray(); }
+        if (\Schema::hasColumn('conversations', 'bcc')) { $known[] = $conversation->getBccArray(); }
+        // Drafts are excluded so that an unsent draft cannot introduce a new recipient.
+        // Read in batches and keep only distinct addresses, so a long ticket costs bounded memory.
+        $known = array_values(array_unique(array_merge(...$known)));
+        Thread::where('conversation_id', $conversation->id)
+            ->where('state', Thread::STATE_PUBLISHED)
+            ->select(['id', 'to', 'cc', 'bcc'])
+            ->chunkById(200, function ($threads) use (&$known) {
+                $batch = [$known];
+                foreach ($threads as $thread) {
+                    $batch[] = $thread->getToArray();
+                    $batch[] = $thread->getCcArray();
+                    $batch[] = $thread->getBccArray();
+                }
+                $known = array_values(array_unique(array_merge(...$batch)));
+            });
+        \Modules\McpServer\Support\RecipientRestriction::assertKnown($requested, $known);
     }
 
     private function draftAuthor(?int $authorUserId, Mailbox $mailbox): User
