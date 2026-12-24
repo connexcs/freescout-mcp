@@ -55,6 +55,7 @@ final class OAuthTokenService
                 // Replay means the code leaked (RFC 6749 section 4.1.2). Return instead of
                 // throwing so the revocation commits. Codes consumed before family_id existed have none.
                 if (null !== $code->family_id) {
+                    $this->lockFamily((string) $code->family_id);
                     $this->revokeFamily((string) $code->family_id);
                 }
                 $replayDetected = true;
@@ -100,6 +101,7 @@ final class OAuthTokenService
 
         $reuseDetected = false;
         $result = \DB::transaction(function () use ($parts, $clientId, $resource, $requestedScope, &$reuseDetected) {
+            $this->lockFamilyOf($parts['selector'], 'refresh');
             $token = McpOAuthToken::where('selector', $parts['selector'])->where('type', 'refresh')->lockForUpdate()->first();
             $verified = null !== $token && $this->codec->verify($parts['secret'], (string) $token->secret_hash);
             if ($verified && null !== $token->rotated_at) {
@@ -166,6 +168,7 @@ final class OAuthTokenService
                 continue;
             }
             \DB::transaction(function () use ($parts, $type) {
+                $this->lockFamilyOf($parts['selector'], $type);
                 $token = McpOAuthToken::where('selector', $parts['selector'])->where('type', $type)->lockForUpdate()->first();
                 if (null === $token || !$this->codec->verify($parts['secret'], (string) $token->secret_hash)) {
                     return;
@@ -226,12 +229,28 @@ final class OAuthTokenService
         ];
     }
 
+    /**
+     * Serializes every change to a token family. The family's first token is the lock: refresh,
+     * revocation and code replay all take it before touching any other token of the family, so
+     * they cannot deadlock on each other, and a revocation cannot overlap a refresh and miss
+     * the pair that refresh issues. Must be called inside a transaction.
+     */
+    private function lockFamily(string $family): void
+    {
+        McpOAuthToken::where('family_id', $family)->orderBy('id')->limit(1)->lockForUpdate()->first();
+    }
+
+    private function lockFamilyOf(string $selector, string $type): void
+    {
+        $family = McpOAuthToken::where('selector', $selector)->where('type', $type)->value('family_id');
+        if (null !== $family) {
+            $this->lockFamily((string) $family);
+        }
+    }
+
+    /** The caller must hold the family lock, so that no refresh is issuing tokens meanwhile. */
     private function revokeFamily(string $family): void
     {
-        // Lock the family before revoking it. A refresh that is rotating one of its tokens holds
-        // that row, so this waits for it to commit. The UPDATE is then a new statement and sees
-        // the pair that refresh issued; under PostgreSQL READ COMMITTED a single UPDATE would not.
-        McpOAuthToken::where('family_id', $family)->lockForUpdate()->pluck('id');
         McpOAuthToken::where('family_id', $family)->whereNull('revoked_at')->update(['revoked_at' => Carbon::now()]);
     }
 
