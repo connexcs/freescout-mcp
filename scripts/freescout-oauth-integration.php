@@ -16,6 +16,8 @@ require dirname(__DIR__).'/vendor/autoload.php';
 $app = require $root.'/bootstrap/app.php';
 $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED);
+// FreeScout's console exception handler reports an uncaught exception but exits 0.
+set_exception_handler(static function ($exception) { fwrite(STDERR, get_class($exception).': '.$exception->getMessage()."\n"); exit(1); });
 
 if (!$app->environment('testing') || 'sqlite' !== config('database.default') || ':memory:' !== config('database.connections.sqlite.database')) {
     fwrite(STDERR, "Refusing to run unless an in-memory SQLite testing database is configured.\n");
