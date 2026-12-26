@@ -25,7 +25,7 @@ Bodies are accepted as plain text, escaped before storage, and limited to 100,00
 
 Both draft operations accept an optional `author_user_id`. Drafts default to the authenticated FreeScout user. An administrator can select another active agent who can access the mailbox and, for replies, the ticket. FreeScout uses the draft author to decide who can open and send the draft from the editor.
 
-Every mutation call requires an `idempotency_key` of 8–128 safe characters. Retrying the same tool, token, key, and arguments returns the original result with `replayed: true`. Reusing a key with different arguments is rejected. The stored request fingerprint is keyed with the module token pepper; message content is not stored in the idempotency row.
+Every mutation call requires an `idempotency_key` of 8–128 safe characters. Retrying the same tool, key, and arguments with the same personal token or OAuth connection returns the original result with `replayed: true`. An OAuth connection keeps its keys when its access token is refreshed; reconnecting through a new authorization starts a new set of keys. Reusing a key with different arguments is rejected. The stored request fingerprint is keyed with the module token pepper; message content is not stored in the idempotency row.
 
 ## Customer-visible confirmation and delivery state
 

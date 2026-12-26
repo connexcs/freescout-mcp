@@ -201,6 +201,42 @@ if (null === $service->authenticateAccess($pair4['access_token'], null, $resourc
     throw new \RuntimeException('Revoking one connection revoked another.');
 }
 
+// Idempotency keys belong to the OAuth connection, not to one hourly access token.
+require dirname(__DIR__).'/Database/Migrations/2026_08_31_000000_create_mcpserver_mutation_tables.php';
+(new \CreateMcpserverMutationTables())->up();
+$context = new \Modules\McpServer\Security\McpRequestContext();
+$executor = new \Modules\McpServer\Mutations\MutationExecutor($context, new \Modules\McpServer\Mutations\AuditLogger($context), new \Modules\McpServer\Security\TokenCodec('integration-pepper'));
+$executed = 0;
+$mutate = static function (string $accessToken) use ($service, $context, $executor, $resource, &$executed): array {
+    $context->set($service->authenticateAccess($accessToken, null, $resource));
+
+    return $executor->execute('freescout_add_note', 'ticket', 7, 'oauth-refresh-key-01', ['body' => 'x'], [], static function () use (&$executed): array {
+        return ['run' => ++$executed];
+    });
+};
+$connect = static function () use ($service, $user, $client, $resource, $challenge, $verifier): array {
+    $code = $service->issueCode($user, $client, 'https://client.example/callback', $resource, ['mcp:read', 'mcp:write'], $challenge);
+
+    return $service->exchangeCode($code, $client->client_id, 'https://client.example/callback', $resource, $verifier);
+};
+$connection = $connect();
+$otherConnection = $connect();
+$original = $mutate($connection['access_token']);
+for ($i = 0; $i < 2; ++$i) {
+    $connection = $service->refresh($connection['refresh_token'], $client->client_id, $resource);
+    $replayed = $mutate($connection['access_token']);
+    if (1 !== $executed || !$replayed['replayed'] || $original['run'] !== $replayed['run']) {
+        throw new \RuntimeException('A retry after an access-token refresh executed the mutation again.');
+    }
+}
+$other = $mutate($otherConnection['access_token']);
+if (2 !== $executed || $other['replayed']) {
+    throw new \RuntimeException('Separate OAuth connections shared an idempotency key.');
+}
+if (4 !== \DB::table('mcpserver_audit_logs')->distinct()->count('token_id')) {
+    throw new \RuntimeException('Audit rows did not record the access token used for each call.');
+}
+
 // The token endpoint uses find(), which must never fetch client metadata. An unknown
 // URL reports "Unknown client_id."; an attempted fetch would report a DNS failure.
 $resolver = new \Modules\McpServer\OAuth\ClientResolver(new \Modules\McpServer\OAuth\ClientMetadataValidator());
@@ -235,4 +271,4 @@ if (!$unknownRejected || $clientCount !== \Modules\McpServer\Entities\McpOAuthCl
     throw new \RuntimeException('Unknown client lookup was accepted or stored a client.');
 }
 
-fwrite(STDOUT, "FreeScout OAuth code, PKCE, audience, scope enforcement, code replay, rotation, reuse detection, revocation, and lookup-only client resolution passed.\n");
+fwrite(STDOUT, "FreeScout OAuth code, PKCE, audience, scope enforcement, code replay, rotation, reuse detection, revocation, idempotent retries after refresh, and lookup-only client resolution passed.\n");

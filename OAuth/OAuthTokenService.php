@@ -157,7 +157,18 @@ final class OAuthTokenService
         $token->last_used_ip = $ipAddress;
         $token->save();
 
-        return new AuthenticatedPrincipal($token->user, $token, 'oauth', $this->scopes((string) $token->scopes));
+        return new AuthenticatedPrincipal($token->user, $token, 'oauth', $this->scopes((string) $token->scopes), $this->connectionTokenId($token));
+    }
+
+    /** Rotation only adds rows to a family, so its first access token identifies the connection. */
+    private function connectionTokenId(McpOAuthToken $token): ?int
+    {
+        if ('' === (string) $token->family_id) {
+            return null;
+        }
+        $id = McpOAuthToken::where('family_id', $token->family_id)->where('type', 'access')->min('id');
+
+        return null === $id ? null : (int) $id;
     }
 
     public function revoke(string $plain): void
