@@ -12,6 +12,8 @@ use Modules\McpServer\OAuth\OAuthTokenService;
 
 final class OAuthController extends Controller
 {
+    private const MAX_REGISTRATION_BYTES = 16384;
+
     private $clients;
     private $validator;
     private $tokens;
@@ -36,6 +38,7 @@ final class OAuthController extends Controller
             abort(404);
         }
         try {
+            $this->assertRegistrationSize($request);
             $payload = $request->json()->all();
             if (!is_array($payload)) {
                 throw new OAuthException('invalid_client_metadata', 'A JSON client metadata object is required.');
@@ -47,6 +50,25 @@ final class OAuthController extends Controller
             return response()->json($metadata, 201)->header('Cache-Control', 'no-store');
         } catch (OAuthException $exception) {
             return $this->error($exception);
+        }
+    }
+
+    /**
+     * Laravel has already read a body sent with a JSON content type by the time
+     * a controller runs, so for those this only avoids storing the data. Only
+     * the web server's request body limit bounds the memory used to read them.
+     */
+    private function assertRegistrationSize(Request $request): void
+    {
+        $tooLarge = (int) $request->headers->get('Content-Length', '0') > self::MAX_REGISTRATION_BYTES;
+        if (!$tooLarge) {
+            $body = $request->isJson()
+                ? $request->getContent()
+                : stream_get_contents($request->getContent(true), self::MAX_REGISTRATION_BYTES + 1);
+            $tooLarge = strlen((string) $body) > self::MAX_REGISTRATION_BYTES;
+        }
+        if ($tooLarge) {
+            throw new OAuthException('invalid_client_metadata', 'Client metadata must not exceed 16 KB.');
         }
     }
 
@@ -175,7 +197,8 @@ final class OAuthController extends Controller
             if ('' === $clientId || '' === $resource || !hash_equals($this->configuration->resource(), $resource)) {
                 throw new OAuthException('invalid_request', 'client_id and the exact MCP resource are required.');
             }
-            $this->clients->resolve($clientId);
+            // This endpoint is unauthenticated: never fetch client metadata from here.
+            $this->clients->find($clientId);
             if ('authorization_code' === $grant) {
                 $result = $this->tokens->exchangeCode(
                     $this->stringValue($request->input('code', '')), $clientId,

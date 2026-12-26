@@ -35,6 +35,17 @@ Customer-visible operations create the published thread with the selected conver
 
 The confirmation argument is part of the idempotent request fingerprint. Clients must not retry a send with a new idempotency key after an uncertain response; reuse the original key so the server can replay the known result instead of initiating a second mutation.
 
+## Recipient restriction
+
+Ticket content is written by outside parties and can try to instruct the connected model; see [Prompt injection](security.md#prompt-injection). `confirm_send` is an argument the model supplies itself, so it is not evidence of human approval.
+
+Set `MCP_SERVER_RESTRICT_RECIPIENTS=true` (default `false`, recommended whenever write tools are enabled) to limit who write tools can address:
+
+- `cc` and `bcc` on `freescout_send_reply`, and `to`, `cc` and `bcc` on `freescout_create_draft_reply`, may contain only addresses already on the ticket: the ticket's customer email, that customer's other known emails, the ticket's current CC/BCC, and TO/CC/BCC of its published threads. Unsent drafts do not count. Comparison is case-insensitive.
+- `freescout_create_ticket` accepts a `customer_email` only when it belongs to an existing customer the authenticated user can access. No customer is created.
+
+Rejected calls change nothing, return a tool error that names the restriction, and are audited as `denied`. Omitted draft recipients are still inherited from the ticket. The restriction does not affect recipients a person enters in the FreeScout editor.
+
 ## Tags
 
 `freescout_set_ticket_tags` has replace semantics. It accepts existing tag names only; the MCP server deliberately does not create global tag definitions because permission to update a conversation does not imply permission to manage the global Tags catalogue. Unknown names are rejected.
@@ -53,7 +64,7 @@ Published replies and newly created conversations follow FreeScout's normal conv
 
 `mcpserver_audit_logs` records successful, replayed, denied, validation-failed, and internal-failure outcomes. It stores actor/token identifiers, tool and target identifiers, the idempotency key, an error classification, and safe metadata such as body length, requested status, assignee ID, recipient count, tag count, and whether a customer-visible operation was explicitly confirmed.
 
-Bearer tokens, message bodies, note text, email addresses, tag contents, and unnecessary customer data are not logged. Audit retention is operator-managed; deleting old audit and completed idempotency rows does not affect FreeScout tickets.
+Bearer tokens, message bodies, note text, email addresses, tag contents, and unnecessary customer data are not logged. Audit retention is operator-managed through [`mcpserver:prune`](configuration.md#pruning-old-data); deleting old audit and completed idempotency rows does not affect FreeScout tickets.
 
 ### Incremental tag editing and creation
 
@@ -120,8 +131,10 @@ within the stated maximum; lookup work under locks remains bounded.
 `"markdown"`. Markdown uses CommonMark with raw HTML escaped, unsafe link schemes
 blocked, nesting capped at 20, and FreeScout's editor HTML purifier applied before
 storage. Paragraphs, lists, emphasis, inline code and fenced code blocks are supported.
-Code is escaped as text. Input is limited to 100,000 UTF-8 characters; rendered Markdown
-is limited to 500,000 bytes. No external model or attachment fetch is involved.
+Code is escaped as text. Images are not supported: each Markdown image is replaced with
+its alt text and its URL is discarded. Links are kept. Input is limited to 100,000
+UTF-8 characters; rendered Markdown is limited to 500,000 bytes. No external model or
+attachment fetch is involved.
 
 Each of `to`, `cc`, and `bcc` independently overrides recipients when supplied, with
 at most 50 validated addresses per field. Omitted TO inherits the latest published

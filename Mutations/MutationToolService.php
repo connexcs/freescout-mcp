@@ -168,6 +168,8 @@ final class MutationToolService
                 'Draft author cannot access this ticket.',
                 'Markdown drafts require a recipient. Provide at least one address in to.',
                 'Ticket has no reply recipient.', 'Tags module is unavailable.',
+                \Modules\McpServer\Support\RecipientRestriction::NOT_ON_TICKET,
+                \Modules\McpServer\Support\RecipientRestriction::UNKNOWN_CUSTOMER,
                 \Modules\McpServer\Support\TagEdit::OWN_TRANSACTION_REQUIRED,
                 \Modules\McpServer\Support\TagEdit::READ_COMMITTED_REQUIRED,
                 \Modules\McpServer\Support\TagEdit::CREATION_DENIED,

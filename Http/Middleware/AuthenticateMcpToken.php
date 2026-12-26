@@ -6,7 +6,9 @@ use Closure;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Http\Request;
 use Modules\McpServer\Http\McpErrorResponseFactory;
+use Modules\McpServer\Security\AuthenticatedPrincipal;
 use Modules\McpServer\Security\BearerTokenParser;
+use Modules\McpServer\Security\FailedAuthenticationLimiter;
 use Modules\McpServer\Security\McpRequestContext;
 use Modules\McpServer\Security\TokenAuthenticator;
 use Modules\McpServer\Security\TokenCodec;
@@ -18,7 +20,7 @@ final class AuthenticateMcpToken
     private $authenticator;
     private $parser;
     private $context;
-    private $limiter;
+    private $failures;
     private $errors;
     private $codec;
     private $oauth;
@@ -37,7 +39,7 @@ final class AuthenticateMcpToken
         $this->authenticator = $authenticator;
         $this->parser = $parser;
         $this->context = $context;
-        $this->limiter = $limiter;
+        $this->failures = new FailedAuthenticationLimiter($limiter);
         $this->errors = $errors;
         $this->codec = $codec;
         $this->oauth = $oauth;
@@ -52,27 +54,22 @@ final class AuthenticateMcpToken
             return $next($request);
         }
 
-        $failureKey = 'mcpserver:auth:'.$this->codec->fingerprint((string) $request->ip());
-        $maxAttempts = max(1, (int) config('mcpserver.unauthenticated_rate_limit', 30));
-
-        if ($this->limiter->tooManyAttempts($failureKey, $maxAttempts, 1)) {
-            return $this->errors->tooManyRequests($request, $this->limiter->availableIn($failureKey));
-        }
-
+        // Validate the token before consulting the failure limiter, so failures
+        // from a shared source address cannot lock out valid tokens.
         $plainToken = $this->parser->parse($request->headers->get('Authorization'));
-        if (null === $plainToken) {
-            $this->limiter->hit($failureKey, 1);
+        $principal = null === $plainToken ? null : $this->authenticate($plainToken, $request);
 
-            return $this->errors->unauthorized($request, false);
+        $retryAfter = $this->failures->retryAfter(
+            $principal,
+            'mcpserver:auth:'.$this->codec->fingerprint((string) $request->ip()),
+            max(1, (int) config('mcpserver.unauthenticated_rate_limit', 30))
+        );
+        if (null !== $retryAfter) {
+            return $this->errors->tooManyRequests($request, $retryAfter);
         }
 
-        $principal = 0 === strpos($plainToken, 'fsmcp_oa_') && $this->oauthConfiguration->enabled()
-            ? $this->oauth->authenticateAccess($plainToken, $request->ip(), $this->oauthConfiguration->resource())
-            : $this->authenticator->authenticate($plainToken, $request->ip());
         if (null === $principal) {
-            $this->limiter->hit($failureKey, 1);
-
-            return $this->errors->unauthorized($request, true);
+            return $this->errors->unauthorized($request, null !== $plainToken);
         }
 
         $this->context->set($principal);
@@ -81,5 +78,14 @@ final class AuthenticateMcpToken
         \Auth::setUser($principal->user);
 
         return $next($request);
+    }
+
+    private function authenticate(string $plainToken, Request $request): ?AuthenticatedPrincipal
+    {
+        if (0 === strpos($plainToken, 'fsmcp_oa_') && $this->oauthConfiguration->enabled()) {
+            return $this->oauth->authenticateAccess($plainToken, $request->ip(), $this->oauthConfiguration->resource());
+        }
+
+        return $this->authenticator->authenticate($plainToken, $request->ip());
     }
 }

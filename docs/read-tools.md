@@ -16,6 +16,10 @@ All tools are read-only, deterministic, and evaluated as the FreeScout user who 
 
 Ticket results contain operational metadata and a short preview. When a compatible Tags schema is available, ticket metadata also contains its authorized tag IDs/names/colors. Tag metadata for ticket-search pages is batch-loaded rather than queried once per ticket. Thread bodies are converted to plain text and capped at 50,000 characters. Attachment metadata is returned, but attachment contents, storage paths, message headers, BCC recipients, internal model attributes, and mailbox credentials are never returned.
 
+### Ticket search scan limit
+
+One `freescout_search_tickets` call examines at most `MCP_SERVER_SEARCH_SCAN_LIMIT` candidate tickets (default 5,000; clamped to 1,000–100,000). Rows skipped to reach a numbered `page` count towards the limit, so very deep pages are rejected with an error instead of walking the whole table. Narrow the filters, or continue with `cursor` (the `next_cursor` of an earlier page) instead of `page`: a cursor resumes directly without rescanning earlier pages. A page filled before the limit is returned normally, and an incomplete page is never presented as the end of the results.
+
 ## Optional Tags catalogue
 
 When a compatible FreeScout Tags schema is available, the server additionally registers:

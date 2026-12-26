@@ -8,7 +8,7 @@ Every tool runs as the FreeScout user who owns the personal token or approved th
 | --- | --- |
 | `mcp:read` | Discover and call read tools within current FreeScout permissions. |
 | `mcp:write` | Discover and call mutation tools when both server write gates and FreeScout update permission also allow them. Requesting write includes read. |
-| `offline_access` | OAuth compatibility scope indicating durable refresh use. It is not a resource permission and is not accepted as a replacement for read or write. |
+| `offline_access` | OAuth compatibility scope indicating durable refresh use. Refresh tokens are issued with or without it. It is not a resource permission and is not accepted as a replacement for read or write. |
 
 Personal tokens carry read and write capability, but write tools remain absent unless both operator gates are enabled. OAuth tokens expose only their approved scopes.
 

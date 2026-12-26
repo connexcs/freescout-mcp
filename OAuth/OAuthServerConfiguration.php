@@ -9,10 +9,7 @@ final class OAuthServerConfiguration
         if (!filter_var(config('mcpserver.oauth.enabled', true), FILTER_VALIDATE_BOOLEAN)) {
             return false;
         }
-        $parts = parse_url($this->issuer());
-        if (false === $parts || empty($parts['host']) || isset($parts['query'], $parts['fragment'], $parts['user'], $parts['pass'])
-            || ('https' !== strtolower((string) ($parts['scheme'] ?? '')) && !in_array(strtolower($parts['host']), ['localhost', '127.0.0.1', '::1'], true))
-        ) {
+        if (!$this->validIssuer($this->issuer())) {
             return false;
         }
         if (class_exists(\App\Option::class)) {
@@ -20,6 +17,23 @@ final class OAuthServerConfiguration
         }
 
         return true;
+    }
+
+    /**
+     * The issuer must be HTTPS (plain HTTP is accepted for loopback hosts only)
+     * and must not contain credentials, a query, or a fragment.
+     */
+    public function validIssuer(string $issuer): bool
+    {
+        $parts = parse_url($issuer);
+        if (false === $parts || empty($parts['host'])
+            || isset($parts['query']) || isset($parts['fragment']) || isset($parts['user']) || isset($parts['pass'])
+        ) {
+            return false;
+        }
+
+        return 'https' === strtolower((string) ($parts['scheme'] ?? ''))
+            || in_array(strtolower($parts['host']), ['localhost', '127.0.0.1', '::1'], true);
     }
 
     public function issuer(): string

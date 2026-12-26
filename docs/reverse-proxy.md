@@ -16,6 +16,12 @@ A proxy or WAF must:
 
 Because the protocol exposes routing metadata in HTTP headers, gateways can route and meter without parsing JSON. The [MCP 2026-07-28 release notes](https://blog.modelcontextprotocol.io/posts/2026-07-28/) describe these required headers.
 
+## Client IP addresses
+
+The failed-authentication limit and the OAuth endpoint limits are keyed by the client IP address that FreeScout resolves. Forwarding `X-Forwarded-For` is not enough on its own: FreeScout must also be configured to trust the proxy. Otherwise every request appears to come from the proxy, and all clients share the same limits. A valid MCP token is still accepted when the failed-authentication limit is reached, but one client can exhaust the OAuth registration, token, and revocation limits for everyone.
+
+Use the trusted-proxy setting described in FreeScout's own `.env.example`, and list only the addresses of proxies you control. If FreeScout trusts arbitrary sources, a client that can reach it directly can choose its own address and avoid the limits. Make sure the edge proxy sets or appends the real client address instead of passing through a client-supplied value.
+
 ## Nginx in front of FreeScout
 
 If an upstream proxy forwards only the MCP and OAuth paths to an existing FreeScout origin:
