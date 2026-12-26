@@ -14,6 +14,7 @@ final class Upgrader
     private $releases;
     private $http;
     private $verifier;
+    private $signature;
     private $runner;
     private $moduleDir;
     private $workDir;
@@ -30,6 +31,7 @@ final class Upgrader
         ReleaseSource $releases,
         HttpClient $http,
         PackageVerifier $verifier,
+        ReleaseSignature $signature,
         ProcessRunner $runner,
         string $moduleDir,
         string $workDir,
@@ -43,6 +45,7 @@ final class Upgrader
         $this->releases = $releases;
         $this->http = $http;
         $this->verifier = $verifier;
+        $this->signature = $signature;
         $this->runner = $runner;
         $this->moduleDir = rtrim($moduleDir, '/');
         $this->workDir = rtrim($workDir, '/');
@@ -120,6 +123,7 @@ final class Upgrader
 
             $this->verifier->verifyChecksum($zip, $checksum, $release->zipName());
             $log('Checksum verified.');
+            $this->verifySignature($release, $zip, $log);
             $staged = $this->verifier->extract($zip, $jobDir.'/extract', $release->version);
             $this->matchOwnership($staged, $this->moduleDir);
             $log('Package validated and unpacked.');
@@ -177,6 +181,22 @@ final class Upgrader
             if ($this->runner instanceof ProcOpenRunner) { $this->runner->setLockHandle(null); }
             if (!$preserveWork && !is_file($this->lockPath.'.journal')) { $this->removeTree($jobDir, $this->workDir); }
         }
+    }
+
+    /** @param callable(string): void $log */
+    private function verifySignature(Release $release, string $zip, callable $log): void
+    {
+        if (!$this->signature->isRequired()) {
+            $log('The release was not signature-verified: this version of the module ships no trusted signing key.');
+
+            return;
+        }
+        if ($release->signatureUrl === null) {
+            throw new UpgradeException('The release is not signed, but this installation requires a signature. Nothing was changed.');
+        }
+
+        $this->signature->verify($zip, $this->http->get($release->signatureUrl, ReleaseSignature::MAX_FILE_BYTES));
+        $log('Signature verified.');
     }
 
     /** Explicit operator recovery does not contact GitHub or require a newer release. */
