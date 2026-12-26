@@ -47,7 +47,7 @@ To exercise the MCP SDK after loading a real FreeScout dependency graph:
 php scripts/freescout-runtime-smoke.php /path/to/freescout
 ```
 
-The read/write, OAuth, and migration regression fixtures must use an in-memory testing database:
+The read/write, OAuth, pruning, and migration regression fixtures must use an in-memory testing database:
 
 ```bash
 APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE=:memory: \
@@ -58,6 +58,9 @@ APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE=:memory: \
 
 APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE=:memory: \
   php scripts/freescout-oauth-integration.php /path/to/freescout
+
+APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE=:memory: \
+  php scripts/freescout-prune-integration.php /path/to/freescout
 ```
 
 ## Installing a development checkout

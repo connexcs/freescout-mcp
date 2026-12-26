@@ -4,7 +4,17 @@ namespace Modules\McpServer\OAuth;
 
 final class ClientMetadataValidator
 {
-    /** @param array<string, mixed> $metadata @return array<string, mixed> */
+    private const MAX_STRING_LENGTH = 2048;
+    private const MAX_REDIRECT_URIS = 20;
+    private const MAX_LIST_ENTRIES = 10;
+    private const MAX_LIST_ENTRY_LENGTH = 100;
+    private const OPTIONAL_STRINGS = ['client_uri', 'logo_uri', 'scope', 'software_id', 'software_version'];
+
+    /**
+     * Returns only the known fields, so nothing else a client submits is stored.
+     *
+     * @param array<string, mixed> $metadata @return array<string, mixed>
+     */
     public function validate(array $metadata, ?string $expectedClientId = null): array
     {
         $clientId = $expectedClientId ?? (isset($metadata['client_id']) && is_string($metadata['client_id']) ? $metadata['client_id'] : '');
@@ -17,6 +27,9 @@ final class ClientMetadataValidator
         if ('' === $clientId || '' === $name || strlen($name) > 150 || !is_array($redirects) || [] === $redirects) {
             throw new OAuthException('invalid_client_metadata', 'client_name and at least one redirect_uri are required.');
         }
+        if (count($redirects) > self::MAX_REDIRECT_URIS) {
+            throw new OAuthException('invalid_client_metadata', 'At most '.self::MAX_REDIRECT_URIS.' redirect_uris are accepted.');
+        }
         if (($metadata['token_endpoint_auth_method'] ?? 'none') !== 'none') {
             throw new OAuthException('invalid_client_metadata', 'Only public clients using token_endpoint_auth_method none are supported.');
         }
@@ -26,27 +39,39 @@ final class ClientMetadataValidator
         if (isset($metadata['response_types']) && (!is_array($metadata['response_types']) || !in_array('code', $metadata['response_types'], true))) {
             throw new OAuthException('invalid_client_metadata', 'The code response type is required.');
         }
+        foreach (['grant_types', 'response_types'] as $field) {
+            if (isset($metadata[$field]) && !$this->isShortStringList($metadata[$field])) {
+                throw new OAuthException('invalid_client_metadata', $field.' must be a short list of strings.');
+            }
+        }
         if (isset($metadata['application_type']) && !in_array($metadata['application_type'], ['web', 'native'], true)) {
             throw new OAuthException('invalid_client_metadata', 'application_type must be web or native.');
         }
 
         $validated = [];
         foreach ($redirects as $redirect) {
-            if (!is_string($redirect) || !$this->validRedirectUri($redirect)) {
-                throw new OAuthException('invalid_redirect_uri', 'Redirect URIs must use HTTPS or loopback HTTP without fragments.');
+            if (!is_string($redirect) || strlen($redirect) > self::MAX_STRING_LENGTH || !$this->validRedirectUri($redirect)) {
+                throw new OAuthException('invalid_redirect_uri', 'Redirect URIs must use HTTPS or loopback HTTP without fragments, in at most '.self::MAX_STRING_LENGTH.' characters.');
             }
             $validated[] = $redirect;
         }
 
-        $metadata['client_id'] = $clientId;
-        $metadata['client_name'] = $name;
-        $metadata['redirect_uris'] = array_values(array_unique($validated));
-        $metadata['token_endpoint_auth_method'] = 'none';
-        $metadata['grant_types'] = $metadata['grant_types'] ?? ['authorization_code', 'refresh_token'];
-        $metadata['response_types'] = $metadata['response_types'] ?? ['code'];
-        $metadata['application_type'] = $metadata['application_type'] ?? 'web';
+        $result = [
+            'client_id' => $clientId,
+            'client_name' => $name,
+            'redirect_uris' => array_values(array_unique($validated)),
+            'token_endpoint_auth_method' => 'none',
+            'grant_types' => array_values($metadata['grant_types'] ?? ['authorization_code', 'refresh_token']),
+            'response_types' => array_values($metadata['response_types'] ?? ['code']),
+            'application_type' => $metadata['application_type'] ?? 'web',
+        ];
+        foreach (self::OPTIONAL_STRINGS as $field) {
+            if (isset($metadata[$field]) && is_string($metadata[$field]) && strlen($metadata[$field]) <= self::MAX_STRING_LENGTH) {
+                $result[$field] = $metadata[$field];
+            }
+        }
 
-        return $metadata;
+        return $result;
     }
 
     public function assertExactRedirect(array $metadata, string $redirectUri): void
@@ -58,6 +83,20 @@ final class ClientMetadataValidator
         }
 
         throw new OAuthException('invalid_request', 'redirect_uri is not registered for this client.');
+    }
+
+    private function isShortStringList(array $values): bool
+    {
+        if (count($values) > self::MAX_LIST_ENTRIES) {
+            return false;
+        }
+        foreach ($values as $value) {
+            if (!is_string($value) || strlen($value) > self::MAX_LIST_ENTRY_LENGTH) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function validRedirectUri(string $uri): bool

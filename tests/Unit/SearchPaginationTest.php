@@ -43,6 +43,36 @@ final class SearchPaginationTest extends TestCase
         self::assertSame(['rows' => [], 'has_more' => false], AuthorizedPage::select($candidates, function () { return false; }, 2));
     }
 
+    public function testScanLimitRejectsAnUnfilledPage(): void
+    {
+        $scanned = 0;
+        $candidates = (function () use (&$scanned) { foreach (range(1000, 1) as $id) { ++$scanned; yield $id; } })();
+        try {
+            // Skipped rows count towards the limit, which is what bounds deep numbered pages.
+            AuthorizedPage::select($candidates, function () { return true; }, 10, 500, 100);
+            self::fail('A deep page was not rejected.');
+        } catch (ToolCallException $exception) {
+            self::assertSame(AuthorizedPage::SCAN_LIMIT, $exception->getMessage());
+        }
+        self::assertSame(101, $scanned);
+    }
+
+    public function testScanLimitCountsDeniedRowsAndRejectsAPartialPage(): void
+    {
+        $this->expectException(ToolCallException::class);
+        AuthorizedPage::select(range(200, 1), function ($id) { return 200 === $id; }, 2, 0, 100);
+    }
+
+    public function testScanLimitKeepsPagesFilledInTimeAndCompleteResults(): void
+    {
+        $all = function () { return true; };
+        self::assertSame(['rows' => [10, 9], 'has_more' => true], AuthorizedPage::select(range(10, 1), $all, 2, 0, 5));
+        // Filled exactly at the limit: more candidates exist, so the caller can continue by cursor.
+        self::assertSame(['rows' => [10, 9], 'has_more' => true], AuthorizedPage::select(range(10, 1), $all, 2, 0, 2));
+        // Exhausted exactly at the limit: a genuine last page, not a cut-off scan.
+        self::assertSame(['rows' => [2, 1], 'has_more' => false], AuthorizedPage::select(range(5, 1), $all, 3, 3, 5));
+    }
+
     public function testNumberedPagesHaveNoArbitraryTenThousandPageCap(): void
     {
         $result = (new ReadToolService(new FakeReadRepository()))->searchTickets(['page' => 10001, 'limit' => 1]);

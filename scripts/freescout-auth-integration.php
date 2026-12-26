@@ -175,6 +175,13 @@ try {
     ) {
         throw new \RuntimeException('Failed-authentication rate limiting failed.');
     }
+    $limiter->clear('mcpserver:requests:personal:'.$issued->record->id);
+    if (200 !== $call($issued->plainText, '192.0.2.20')->getStatusCode()) {
+        throw new \RuntimeException('Failed attempts from a shared source address locked out a valid token.');
+    }
+    if (429 !== $call($wrongToken, '192.0.2.20')->getStatusCode()) {
+        throw new \RuntimeException('A valid token reset the failed-authentication limit.');
+    }
 
     $user->status = \App\User::STATUS_DISABLED;
     $user->save();

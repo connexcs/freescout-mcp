@@ -43,7 +43,7 @@ final class MutationToolCatalogue
                 'body' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 100000, 'description' => 'Plain-text internal note.'],
                 'idempotency_key' => $idempotency,
             ], 'required' => ['ticket_id', 'body', 'idempotency_key'], 'additionalProperties' => false,
-        ], false);
+        ], false, false);
 
         $this->add($builder, 'freescout_update_ticket', 'Update ticket', 'Change an accessible ticket status and/or assignee using FreeScout domain behavior. Use -1 to unassign.', [$this->tools, 'updateTicket'], [
             'type' => 'object', 'properties' => [
@@ -52,17 +52,17 @@ final class MutationToolCatalogue
                 'assignee_id' => ['type' => 'integer', 'minimum' => -1, 'not' => ['const' => 0]],
                 'idempotency_key' => $idempotency,
             ], 'required' => ['ticket_id', 'idempotency_key'], 'anyOf' => [['required' => ['status']], ['required' => ['assignee_id']]], 'additionalProperties' => false,
-        ], true);
+        ], true, false);
 
         $this->add($builder, 'freescout_create_draft_reply', 'Create draft reply', 'Create, but never send, a draft reply on an accessible ticket. No customer-visible action occurs.', [$this->tools, 'createDraftReply'], [
             'type' => 'object', 'properties' => [
                 'ticket_id' => ['type' => 'integer', 'minimum' => 1],
-                'body' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 100000, 'description' => 'Draft body; plain text by default.'],
-                'body_format' => ['type' => 'string', 'enum' => ['plain', 'markdown'], 'default' => 'plain'],
+                'body' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 100000, 'description' => 'Draft body; plain text by default. Images are not supported in markdown drafts.'],
+                'body_format' => ['type' => 'string', 'enum' => ['plain', 'markdown'], 'default' => 'plain', 'description' => 'Body format. In markdown, images are replaced with their alt text; links are kept.'],
                 'author_user_id' => $draftAuthor,
                 'to' => array_merge($this->emailList(), ['minItems' => 1]), 'cc' => $this->emailList(), 'bcc' => $this->emailList(), 'idempotency_key' => $idempotency,
             ], 'required' => ['ticket_id', 'body', 'idempotency_key'], 'additionalProperties' => false,
-        ], false);
+        ], false, true);
 
         $this->add($builder, 'freescout_send_reply', 'Send reply', 'Schedule a customer-visible reply on an accessible ticket. confirm_send=true is mandatory on every call.', [$this->tools, 'sendReply'], [
             'type' => 'object', 'properties' => [
@@ -73,7 +73,7 @@ final class MutationToolCatalogue
                 'confirm_send' => ['type' => 'boolean', 'const' => true, 'description' => 'Explicit confirmation that this call may send email to the customer.'],
                 'idempotency_key' => $idempotency,
             ], 'required' => ['ticket_id', 'body', 'confirm_send', 'idempotency_key'], 'additionalProperties' => false,
-        ], true);
+        ], true, true);
 
         $this->add($builder, 'freescout_create_ticket', 'Create ticket', 'Create a new email ticket. Set draft=true to save the initial message without sending; otherwise confirm_send=true is mandatory.', [$this->tools, 'createTicket'], [
             'type' => 'object', 'properties' => [
@@ -103,7 +103,7 @@ final class MutationToolCatalogue
                 ],
             ],
             'additionalProperties' => false,
-        ], true);
+        ], true, true);
 
         if ($this->tools->tagsAvailable()) {
             $this->add($builder, 'freescout_set_ticket_tags', 'Set ticket tags', 'Edit tags on an accessible ticket: replace (default), add, or remove. Global creation requires explicit opt-in and administrator authorization.', [$this->tools, 'setTicketTags'], [
@@ -114,14 +114,15 @@ final class MutationToolCatalogue
                     'create_missing' => ['type' => 'boolean', 'default' => false, 'description' => 'Allow new global tags; administrators only and requires MCP_SERVER_TAG_CREATION_ENABLED.'],
                     'idempotency_key' => $idempotency,
                 ], 'required' => ['ticket_id', 'tags', 'idempotency_key'], 'additionalProperties' => false,
-            ], true);
+            ], true, false);
         }
     }
 
-    private function add(Builder $builder, string $name, string $title, string $description, callable $handler, array $schema, bool $destructive, bool $idempotent = true): void
+    /** Open-world tools reach external recipients or choose who they will be. */
+    private function add(Builder $builder, string $name, string $title, string $description, callable $handler, array $schema, bool $destructive, bool $openWorld, bool $idempotent = true): void
     {
         $builder->add(
-            new Tool($name, $title, $schema, $description, new ToolAnnotations(null, false, $destructive, $idempotent, false), outputSchema: ['type' => 'object', 'additionalProperties' => true]),
+            new Tool($name, $title, $schema, $description, new ToolAnnotations(null, false, $destructive, $idempotent, $openWorld), outputSchema: ['type' => 'object', 'additionalProperties' => true]),
             new CallbackToolHandler($handler)
         );
     }
