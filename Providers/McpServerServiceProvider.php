@@ -6,6 +6,7 @@ use Illuminate\Support\ServiceProvider;
 use Modules\McpServer\Contracts\TokenRepository;
 use Modules\McpServer\Contracts\ReadRepository;
 use Modules\McpServer\Http\Middleware\AuthenticateMcpToken;
+use Modules\McpServer\Console\PruneCommand;
 use Modules\McpServer\Console\UpgradeCommand;
 use Modules\McpServer\Http\Middleware\RejectDuringUpgrade;
 use Modules\McpServer\Http\Middleware\ThrottleMcpRequests;
@@ -93,7 +94,7 @@ class McpServerServiceProvider extends ServiceProvider
         $this->registerSettings();
 
         if ($this->app->runningInConsole()) {
-            $this->commands([UpgradeCommand::class]);
+            $this->commands([UpgradeCommand::class, PruneCommand::class]);
         }
     }
 

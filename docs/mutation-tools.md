@@ -64,7 +64,7 @@ Published replies and newly created conversations follow FreeScout's normal conv
 
 `mcpserver_audit_logs` records successful, replayed, denied, validation-failed, and internal-failure outcomes. It stores actor/token identifiers, tool and target identifiers, the idempotency key, an error classification, and safe metadata such as body length, requested status, assignee ID, recipient count, tag count, and whether a customer-visible operation was explicitly confirmed.
 
-Bearer tokens, message bodies, note text, email addresses, tag contents, and unnecessary customer data are not logged. Audit retention is operator-managed; deleting old audit and completed idempotency rows does not affect FreeScout tickets.
+Bearer tokens, message bodies, note text, email addresses, tag contents, and unnecessary customer data are not logged. Audit retention is operator-managed through [`mcpserver:prune`](configuration.md#pruning-old-data); deleting old audit and completed idempotency rows does not affect FreeScout tickets.
 
 ### Incremental tag editing and creation
 

@@ -70,6 +70,7 @@ OAuth uses the same request context and database permission scopes, so it does n
 - CIMD metadata is fetched and refreshed only from the authorization step, which requires a signed-in FreeScout user. The unauthenticated token and revocation endpoints never make outbound requests; the token endpoint accepts only clients that are already stored.
 - A CIMD fetch is refused if any DNS answer is non-public, or if there are more than 16 answers. Rejected IPv4 classes are private, loopback, link-local, carrier-grade NAT, protocol-assignment, special-purpose anycast (AS112, AMT, and the deprecated 6to4 relay), documentation, benchmarking, multicast, and reserved ranges. Rejected IPv6 classes are everything outside global unicast (including loopback, unique-local, link-local, multicast, discard, and local-use NAT64), plus protocol assignments (including Teredo) and documentation ranges. IPv4-mapped, IPv4-compatible, NAT64 (`64:ff9b::/96`), and 6to4 addresses are judged by the IPv4 address they embed.
 - DCR remains optional and can be disabled after clients migrate to CIMD. It creates public clients without secrets.
+- Registration bodies over 16 KB are rejected and not stored. FreeScout reads JSON bodies into memory before the module can check them, so set a request body limit in the web server (nginx `client_max_body_size`, Apache `LimitRequestBody`) to bound memory use; PHP's `post_max_size` does not limit these bodies. For both DCR and CIMD, only known metadata fields are stored, with bounded lengths and at most 20 redirect URIs.
 - RFC 7009 revocation is non-oracular. Revoking a refresh token or a connection in FreeScout revokes its entire token family.
 
 ## Prompt injection
@@ -95,3 +96,7 @@ Mutation tools require both the environment gate and administrator switch. Autho
 Audit rows contain actor ID, token ID, tool, target, outcome, idempotency key, error classification, and bounded metadata such as body length or recipient count. They do not contain bearer credentials, note text, draft text, or recipient addresses. Audit-storage failure aborts a successful mutation so an unaudited write cannot commit.
 
 Scope-denied mutation attempts are recorded as `denied` with `insufficient_scope`, using only the same safe metadata allowlist.
+
+## Data retention
+
+Expired OAuth data, unused dynamically registered clients, and completed idempotency rows stay in the database until an operator runs `php artisan mcpserver:prune`; schedule it as described in [Pruning old data](configuration.md#pruning-old-data). Token families are removed only as a whole, so refresh-token reuse detection keeps working for every live connection. Audit rows are kept forever unless `MCP_SERVER_RETENTION_AUDIT_DAYS` is set.
