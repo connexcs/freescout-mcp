@@ -35,7 +35,8 @@ Every request validates `Host` against `APP_URL` plus `MCP_SERVER_ALLOWED_HOSTS`
 
 ## Abuse controls
 
-- Failed authentication is limited by source IP, defaulting to 30 attempts per minute.
+- Failed authentication is limited by source IP, defaulting to 30 attempts per minute. The token is checked first, so a valid token is still accepted when other clients sharing its address have reached this limit; further missing, malformed, or invalid tokens receive `429`.
+- Behind a reverse proxy, source-IP limits need FreeScout to trust that proxy. See [Client IP addresses](reverse-proxy.md#client-ip-addresses).
 - Authenticated traffic is limited by token ID, defaulting to 120 requests per minute.
 - Rejections return JSON-RPC-shaped errors with `Cache-Control: no-store`.
 - `401` responses include a Bearer challenge, protected-resource metadata URL, and the scope clients should request (`mcp:read`, plus `mcp:write` when write tools are enabled), but never disclose whether a selector, secret, user, expiry, revocation, or policy check failed.
@@ -66,14 +67,37 @@ OAuth uses the same request context and database permission scopes, so it does n
 - Every approved client receives a rotating refresh token, with or without the `offline_access` scope. The consent page always states that the client stays connected until the connection is revoked or expires.
 - Authorization responses include `iss`; discovery advertises issuer-response validation support.
 - Redirects must be HTTPS, except HTTP loopback callbacks on `localhost`, `127.0.0.1`, or `::1`. The callback hostname is shown on consent, with a separate loopback warning.
-- CIMD URLs must be HTTPS document paths. Fetches reject credentials, query/fragment components, IP literals, private/reserved DNS results, redirects, oversized bodies, invalid TLS, and mismatched document identities. DNS answers are pinned for the request to limit rebinding.
+- CIMD URLs must be HTTPS document paths. Fetches reject credentials, query/fragment components, IP literals, non-public DNS results, redirects, oversized bodies, invalid TLS, and mismatched document identities. DNS answers are pinned for the request to limit rebinding.
+- CIMD metadata is fetched and refreshed only from the authorization step, which requires a signed-in FreeScout user. The unauthenticated token and revocation endpoints never make outbound requests; the token endpoint accepts only clients that are already stored.
+- A CIMD fetch is refused if any DNS answer is non-public, or if there are more than 16 answers. Rejected IPv4 classes are private, loopback, link-local, carrier-grade NAT, protocol-assignment, special-purpose anycast (AS112, AMT, and the deprecated 6to4 relay), documentation, benchmarking, multicast, and reserved ranges. Rejected IPv6 classes are everything outside global unicast (including loopback, unique-local, link-local, multicast, discard, and local-use NAT64), plus protocol assignments (including Teredo) and documentation ranges. IPv4-mapped, IPv4-compatible, NAT64 (`64:ff9b::/96`), and 6to4 addresses are judged by the IPv4 address they embed.
 - DCR remains optional and can be disabled after clients migrate to CIMD. It creates public clients without secrets.
+- Registration bodies over 16 KB are rejected and not stored. FreeScout reads JSON bodies into memory before the module can check them, so set a request body limit in the web server (nginx `client_max_body_size`, Apache `LimitRequestBody`) to bound memory use; PHP's `post_max_size` does not limit these bodies. For both DCR and CIMD, only known metadata fields are stored, with bounded lengths and at most 20 redirect URIs.
 - RFC 7009 revocation is non-oracular. Revoking a refresh token or a connection in FreeScout revokes its entire token family.
 
+## Prompt injection
+
+Subjects, message bodies, customer names and attachment names come from whoever sent the email. Read tools return that text to the connected model, which may follow instructions hidden in it. When write tools are also enabled, a crafted message could lead the model to disclose data from other tickets or send mail in the organisation's name, within the permissions of the connected FreeScout user.
+
+- `confirm_send: true` is supplied by the model. It prevents accidental sends but is **not** a human approval.
+- Read tools that return ticket, customer or Knowledge Base content, and write tools that send to or choose external recipients, advertise `openWorldHint: true`. Clients may use the hint when deciding whether to ask the user; the server cannot enforce that.
+- `MCP_SERVER_RESTRICT_RECIPIENTS=true` limits recipients to addresses already on the ticket and new tickets to existing customers. It is off by default for compatibility and is recommended whenever write tools are enabled. See [Recipient restriction](mutation-tools.md#recipient-restriction).
+
+The restriction narrows the risk but does not remove it. The sender of a malicious email, and anyone they copied, are already on that ticket and remain valid recipients, and existing customers can still receive new tickets. Operators should also:
+
+- keep write tools disabled unless they are needed, and grant OAuth clients only `mcp:read` where that is enough;
+- connect with a FreeScout user limited to the mailboxes the assistant needs;
+- configure the client to require a person's approval for `freescout_send_reply` and `freescout_create_ticket`, or use drafts and review them, including their recipients, in FreeScout before sending.
+
 ## Mutation controls
+
+Markdown drafts cannot embed images. Each image is replaced with its escaped alt text during rendering, so viewing or sending an MCP-authored draft does not request a model-supplied image URL. Links remain allowed, with unsafe schemes blocked; review link targets before sending a draft.
 
 Mutation tools require both the environment gate and administrator switch. Authorization is re-evaluated after locking the ticket inside the transaction. Each request reserves a key scoped to token and tool; an exact retry returns the stored response, while reusing the key for different arguments is rejected. Failed operations roll back their reservation and domain changes.
 
 Audit rows contain actor ID, token ID, tool, target, outcome, idempotency key, error classification, and bounded metadata such as body length or recipient count. They do not contain bearer credentials, note text, draft text, or recipient addresses. Audit-storage failure aborts a successful mutation so an unaudited write cannot commit.
 
 Scope-denied mutation attempts are recorded as `denied` with `insufficient_scope`, using only the same safe metadata allowlist.
+
+## Data retention
+
+Expired OAuth data, unused dynamically registered clients, and completed idempotency rows stay in the database until an operator runs `php artisan mcpserver:prune`; schedule it as described in [Pruning old data](configuration.md#pruning-old-data). Token families are removed only as a whole, so refresh-token reuse detection keeps working for every live connection. Audit rows are kept forever unless `MCP_SERVER_RETENTION_AUDIT_DAYS` is set.

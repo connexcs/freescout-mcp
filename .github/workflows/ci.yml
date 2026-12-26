@@ -16,8 +16,8 @@ jobs:
         php: ['8.1', '8.2', '8.3', '8.4']
 
     steps:
-      - uses: actions/checkout@v7
-      - uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: ${{ matrix.php }}
           extensions: pcntl
@@ -28,12 +28,12 @@ jobs:
   inspector:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.4'
           coverage: none
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
       - run: composer install --no-interaction --prefer-dist
@@ -42,8 +42,8 @@ jobs:
   package:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.1'
           coverage: none
@@ -51,7 +51,7 @@ jobs:
       - run: scripts/build-release.sh
       - run: git clone --depth 1 https://github.com/freescout-help-desk/freescout.git /tmp/freescout-package-test
       - run: scripts/freescout-package-smoke.sh "$(find build -maxdepth 1 -name 'McpServer-*.zip' -print -quit)" /tmp/freescout-package-test
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: McpServer-release
           path: |
@@ -73,8 +73,8 @@ jobs:
           --health-cmd="healthcheck.sh --connect --innodb_initialized"
           --health-interval=5s --health-timeout=5s --health-retries=20
     steps:
-      - uses: actions/checkout@v7
-      - uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.2'
           extensions: pdo_mysql, pdo_sqlite
@@ -112,11 +112,11 @@ jobs:
           --health-cmd="pg_isready -U postgres -d mcpserver_tag_concurrency_test"
           --health-interval=5s --health-timeout=5s --health-retries=20
     steps:
-      - uses: actions/checkout@v7
-      - uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.2'
-          extensions: pdo_pgsql
+          extensions: pdo_pgsql, pdo_sqlite
           coverage: none
       - run: composer install --no-interaction --prefer-dist
       - run: git clone --depth 1 --branch 1.8.238 https://github.com/freescout-help-desk/freescout.git /tmp/freescout-tag-test
@@ -129,3 +129,8 @@ jobs:
           DB_DATABASE: mcpserver_tag_concurrency_test
           DB_USERNAME: postgres
           DB_PASSWORD: local-test
+      - run: php scripts/freescout-prune-integration.php /tmp/freescout-tag-test
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'

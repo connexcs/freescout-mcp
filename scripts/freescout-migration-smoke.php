@@ -45,6 +45,23 @@ foreach (['mcpserver_tokens', 'mcpserver_audit_logs', 'mcpserver_idempotency', '
         throw new \RuntimeException('Migration did not create '.$table.'.');
     }
 }
+require dirname(__DIR__).'/Database/Migrations/2026_12_24_000001_add_client_indexes_to_mcpserver_oauth_tables.php';
+$clientIndexes = new \AddClientIndexesToMcpserverOauthTables();
+$countClientIndexes = static function (string $table): int {
+    return count(array_filter(\Schema::getConnection()->getDoctrineSchemaManager()->listTableIndexes($table), static function ($index) {
+        return ['client_record_id'] === $index->getColumns();
+    }));
+};
+foreach (['up' => 1, 'down' => 0] as $direction => $expected) {
+    $clientIndexes->$direction();
+    $clientIndexes->$direction();
+    foreach (['mcpserver_oauth_codes', 'mcpserver_oauth_tokens'] as $table) {
+        if ($expected !== $countClientIndexes($table)) {
+            throw new \RuntimeException('OAuth client index migration '.$direction.' left the wrong indexes on '.$table.'.');
+        }
+    }
+}
+$clientIndexes->up();
 foreach (['tool', 'outcome', 'argument_meta', 'error_code'] as $column) {
     if (!\Schema::hasColumn('mcpserver_audit_logs', $column)) {
         throw new \RuntimeException('Audit migration is missing '.$column.'.');

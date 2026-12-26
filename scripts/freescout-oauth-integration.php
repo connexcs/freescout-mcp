@@ -201,4 +201,38 @@ if (null === $service->authenticateAccess($pair4['access_token'], null, $resourc
     throw new \RuntimeException('Revoking one connection revoked another.');
 }
 
-fwrite(STDOUT, "FreeScout OAuth code, PKCE, audience, scope enforcement, code replay, rotation, reuse detection, and revocation passed.\n");
+// The token endpoint uses find(), which must never fetch client metadata. An unknown
+// URL reports "Unknown client_id."; an attempted fetch would report a DNS failure.
+$resolver = new \Modules\McpServer\OAuth\ClientResolver(new \Modules\McpServer\OAuth\ClientMetadataValidator());
+if ((int) $resolver->find($client->client_id)->id !== (int) $client->id) {
+    throw new \RuntimeException('Stored client lookup failed.');
+}
+$staleUrl = 'https://stale-client.invalid/client.json';
+$stale = \Modules\McpServer\Entities\McpOAuthClient::create([
+    'client_id' => $staleUrl,
+    'client_id_hash' => hash('sha256', $staleUrl),
+    'client_name' => 'Stale CIMD Client',
+    'redirect_uris' => ['https://client.example/callback'],
+    'application_type' => 'web',
+    'source' => 'cimd',
+    'metadata_json' => ['client_id' => $staleUrl, 'client_name' => 'Stale CIMD Client', 'redirect_uris' => ['https://client.example/callback']],
+    'last_seen_at' => \Carbon\Carbon::now()->subYear(),
+]);
+if ((int) $resolver->find($staleUrl)->id !== (int) $stale->id) {
+    throw new \RuntimeException('Stale CIMD client lookup failed.');
+}
+$clientCount = \Modules\McpServer\Entities\McpOAuthClient::count();
+$unknownRejected = false;
+try {
+    $resolver->find('https://unknown-client.invalid/client.json');
+} catch (\Modules\McpServer\OAuth\OAuthException $exception) {
+    if ('invalid_client' !== $exception->error || 'Unknown client_id.' !== $exception->getMessage()) {
+        throw $exception;
+    }
+    $unknownRejected = true;
+}
+if (!$unknownRejected || $clientCount !== \Modules\McpServer\Entities\McpOAuthClient::count()) {
+    throw new \RuntimeException('Unknown client lookup was accepted or stored a client.');
+}
+
+fwrite(STDOUT, "FreeScout OAuth code, PKCE, audience, scope enforcement, code replay, rotation, reuse detection, revocation, and lookup-only client resolution passed.\n");

@@ -19,6 +19,8 @@ The issuer defaults to `APP_URL` and can be made explicit with `MCP_SERVER_OAUTH
 
 The authorization server advertises Client ID Metadata Document support. A CIMD client ID must be an HTTPS URL with a non-root path and no credentials, query, or fragment. The JSON document must repeat that URL exactly as `client_id`, provide `client_name` and `redirect_uris`, and use `token_endpoint_auth_method: none`.
 
+The document is fetched, and refreshed once its cache expires, only when a signed-in FreeScout user opens the authorization endpoint. The token endpoint looks up stored clients and returns `invalid_client` for a client ID that has never been through authorization. The document's hostname must resolve only to public addresses; see [OAuth flow controls](security.md#oauth-flow-controls) for the rejected classes.
+
 Dynamic Client Registration is retained for Codex/Claude clients that have not migrated to CIMD. Disable it with `MCP_SERVER_OAUTH_DCR_ENABLED=false` once it is no longer needed. Only public clients using the authorization-code grant are accepted; no client secret is issued.
 
 ## Scopes and token lifecycle
