@@ -16,6 +16,8 @@ require dirname(__DIR__).'/vendor/autoload.php';
 $app = require $root.'/bootstrap/app.php';
 $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED);
+// FreeScout's console exception handler reports an uncaught exception but exits 0.
+set_exception_handler(static function ($exception) { fwrite(STDERR, get_class($exception).': '.$exception->getMessage()."\n"); exit(1); });
 
 if (!$app->environment('testing') || 'sqlite' !== config('database.default') || ':memory:' !== config('database.connections.sqlite.database')) {
     fwrite(STDERR, "Refusing to run unless an in-memory SQLite testing database is configured.\n");
@@ -33,6 +35,8 @@ if (!$app->environment('testing') || 'sqlite' !== config('database.default') || 
 });
 require dirname(__DIR__).'/Database/Migrations/2026_09_01_000000_create_mcpserver_oauth_tables.php';
 (new \CreateMcpserverOauthTables())->up();
+require dirname(__DIR__).'/Database/Migrations/2026_12_24_000000_add_family_id_to_mcpserver_oauth_codes_table.php';
+(new \AddFamilyIdToMcpserverOauthCodesTable())->up();
 
 $userId = \DB::table('users')->insertGetId([
     'email' => 'oauth-integration@example.test',
@@ -78,6 +82,29 @@ if (null !== $service->authenticateAccess($pair['access_token'], null, 'https://
     throw new \RuntimeException('Access token was accepted for the wrong resource.');
 }
 
+// A second connection proves that replay revokes only the family issued from the replayed code.
+$otherCode = $service->issueCode($user, $client, 'https://client.example/callback', $resource, ['mcp:read'], $challenge);
+$otherPair = $service->exchangeCode($otherCode, $client->client_id, 'https://client.example/callback', $resource, $verifier);
+
+// The selector alone must not be enough to revoke a connection.
+$forgedCode = substr($code, 0, -1).('A' === substr($code, -1) ? 'B' : 'A');
+if (null === $codec->parse($forgedCode, 'code')) {
+    throw new \RuntimeException('The forged authorization code is not well formed.');
+}
+try {
+    $service->exchangeCode($forgedCode, $client->client_id, 'https://client.example/callback', $resource, $verifier);
+    throw new \RuntimeException('Authorization code with a wrong secret was accepted.');
+} catch (\Modules\McpServer\OAuth\OAuthException $exception) {
+    if ('invalid_grant' !== $exception->error) {
+        throw $exception;
+    }
+}
+if (null === $service->authenticateAccess($pair['access_token'], null, $resource)) {
+    throw new \RuntimeException('A wrong authorization code secret revoked the token family.');
+}
+
+// Rotate first so the replay must reach tokens issued after the original exchange.
+$pair = $service->refresh($pair['refresh_token'], $client->client_id, $resource);
 try {
     $service->exchangeCode($code, $client->client_id, 'https://client.example/callback', $resource, $verifier);
     throw new \RuntimeException('Authorization code replay was accepted.');
@@ -86,7 +113,37 @@ try {
         throw $exception;
     }
 }
+if (null !== $service->authenticateAccess($pair['access_token'], null, $resource)) {
+    throw new \RuntimeException('Authorization code replay did not revoke the issued access token.');
+}
+if (0 !== \Modules\McpServer\Entities\McpOAuthToken::where('family_id', $storedCode->fresh()->family_id)->whereNull('revoked_at')->count()) {
+    throw new \RuntimeException('Authorization code replay left tokens of the family active.');
+}
+if (null === $service->authenticateAccess($otherPair['access_token'], null, $resource)) {
+    throw new \RuntimeException('Authorization code replay revoked an unrelated token family.');
+}
+try {
+    $service->exchangeCode($otherCode, $client->client_id, 'https://client.example/callback', $resource, '');
+    throw new \RuntimeException('Authorization code replay without a verifier was accepted.');
+} catch (\Modules\McpServer\OAuth\OAuthException $exception) {
+    if ('invalid_grant' !== $exception->error) {
+        throw $exception;
+    }
+}
+if (null !== $service->authenticateAccess($otherPair['access_token'], null, $resource)) {
+    throw new \RuntimeException('Authorization code replay without a verifier did not revoke the token family.');
+}
 
+$code = $service->issueCode($user, $client, 'https://client.example/callback', $resource, ['mcp:read', 'mcp:write'], $challenge);
+try {
+    $service->exchangeCode($code, $client->client_id, 'https://client.example/callback', $resource, 'short');
+    throw new \RuntimeException('A malformed PKCE verifier was accepted.');
+} catch (\Modules\McpServer\OAuth\OAuthException $exception) {
+    if ('invalid_grant' !== $exception->error) {
+        throw $exception;
+    }
+}
+$pair = $service->exchangeCode($code, $client->client_id, 'https://client.example/callback', $resource, $verifier);
 $rotated = $service->refresh($pair['refresh_token'], $client->client_id, $resource, 'mcp:read');
 if (null === $service->authenticateAccess($rotated['access_token'], null, $resource)) {
     throw new \RuntimeException('Rotated access token was not accepted.');
@@ -116,6 +173,32 @@ try {
 $service->revoke($pair2['refresh_token']);
 if (null !== $service->authenticateAccess($pair2['access_token'], null, $resource)) {
     throw new \RuntimeException('Refresh-token revocation did not revoke related access tokens.');
+}
+
+// Revocation from the token settings page: only that user's connection, and only that family.
+$code3 = $service->issueCode($user, $client, 'https://client.example/callback', $resource, ['mcp:read'], $challenge);
+$pair3 = $service->exchangeCode($code3, $client->client_id, 'https://client.example/callback', $resource, $verifier);
+$code4 = $service->issueCode($user, $client, 'https://client.example/callback', $resource, ['mcp:read'], $challenge);
+$pair4 = $service->exchangeCode($code4, $client->client_id, 'https://client.example/callback', $resource, $verifier);
+$family3 = (string) \Modules\McpServer\Entities\McpOAuthToken::orderBy('id', 'desc')->skip(2)->value('family_id');
+$service->revokeConnection($userId + 1000, $family3);
+if (null === $service->authenticateAccess($pair3['access_token'], null, $resource)) {
+    throw new \RuntimeException('A connection was revoked on behalf of a user who does not own it.');
+}
+$service->revokeConnection($userId, $family3);
+if (null !== $service->authenticateAccess($pair3['access_token'], null, $resource)) {
+    throw new \RuntimeException('Revoking a connection left its access token valid.');
+}
+try {
+    $service->refresh($pair3['refresh_token'], $client->client_id, $resource);
+    throw new \RuntimeException('Revoking a connection left its refresh token usable.');
+} catch (\Modules\McpServer\OAuth\OAuthException $exception) {
+    if ('invalid_grant' !== $exception->error) {
+        throw $exception;
+    }
+}
+if (null === $service->authenticateAccess($pair4['access_token'], null, $resource)) {
+    throw new \RuntimeException('Revoking one connection revoked another.');
 }
 
 // Idempotency keys belong to the OAuth connection, not to one hourly access token.
@@ -188,4 +271,4 @@ if (!$unknownRejected || $clientCount !== \Modules\McpServer\Entities\McpOAuthCl
     throw new \RuntimeException('Unknown client lookup was accepted or stored a client.');
 }
 
-fwrite(STDOUT, "FreeScout OAuth code, PKCE, audience, scope enforcement, rotation, reuse detection, revocation, idempotent retries after refresh, and lookup-only client resolution passed.\n");
+fwrite(STDOUT, "FreeScout OAuth code, PKCE, audience, scope enforcement, code replay, rotation, reuse detection, revocation, idempotent retries after refresh, and lookup-only client resolution passed.\n");

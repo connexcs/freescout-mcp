@@ -8,6 +8,7 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Modules\McpServer\Entities\McpToken;
 use Modules\McpServer\Entities\McpOAuthToken;
+use Modules\McpServer\OAuth\OAuthTokenService;
 use Modules\McpServer\Security\TokenIssuer;
 use Modules\McpServer\Security\TokenManagementPolicy;
 use Modules\McpServer\Security\TokenPolicy;
@@ -103,8 +104,8 @@ final class TokenController extends Controller
             abort(404);
         }
 
-        McpOAuthToken::where('user_id', $user->id)->where('family_id', $family)
-            ->whereNull('revoked_at')->update(['revoked_at' => Carbon::now(), 'updated_at' => Carbon::now()]);
+        // Through the service, so that it cannot overlap a refresh of the same connection.
+        app(OAuthTokenService::class)->revokeConnection((int) $user->id, (string) $family);
 
         return redirect()->route('mcpserver.tokens.index', ['id' => $user->id])
             ->with('flash_success_floating', __('MCP OAuth connection revoked.'));
