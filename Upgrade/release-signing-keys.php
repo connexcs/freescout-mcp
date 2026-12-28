@@ -8,4 +8,5 @@
  * Public keys only: see docs/release.md for generation and rotation.
  */
 return [
+	'o0ajgu+W4udbvnpRNEUwPq3Rey9m2mFnIwvhs/xAW9Y=',
 ];
