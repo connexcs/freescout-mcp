@@ -39,6 +39,40 @@ final class GitHubReleaseSourceTest extends TestCase
         self::assertStringContainsString('- thing', $release->notes);
     }
 
+    /** @return array<string, mixed> */
+    private function signedRelease(string $signatureUrl): array
+    {
+        $release = $this->release();
+        $release['assets'][] = ['name' => 'McpServer-1.2.0.zip.sig', 'browser_download_url' => $signatureUrl];
+
+        return $release;
+    }
+
+    public function testSignatureAssetIsOptionalOnlyWhenNotRequired(): void
+    {
+        self::assertNull((new GitHubReleaseSource(new FakeHttpClient()))->parse($this->release())->signatureUrl);
+
+        $this->expectException(UpgradeException::class);
+        $this->expectExceptionMessage('missing the asset McpServer-1.2.0.zip.sig');
+        (new GitHubReleaseSource(new FakeHttpClient(), GitHubReleaseSource::REPOSITORY, true))->parse($this->release());
+    }
+
+    public function testReadsTheSignatureAssetUrl(): void
+    {
+        $url = self::BASE.'McpServer-1.2.0.zip.sig';
+        foreach ([false, true] as $required) {
+            $source = new GitHubReleaseSource(new FakeHttpClient(), GitHubReleaseSource::REPOSITORY, $required);
+            self::assertSame($url, $source->parse($this->signedRelease($url))->signatureUrl);
+        }
+    }
+
+    public function testRejectsASignatureHostedElsewhere(): void
+    {
+        $this->expectException(UpgradeException::class);
+        $this->expectExceptionMessage('not hosted where expected');
+        (new GitHubReleaseSource(new FakeHttpClient()))->parse($this->signedRelease('https://evil.example/McpServer-1.2.0.zip.sig'));
+    }
+
     public function testLatestReadsTheLatestReleaseEndpoint(): void
     {
         $http = new FakeHttpClient();

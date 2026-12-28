@@ -13,11 +13,13 @@ final class UpgraderFactory
     public static function upgrader(?bool $trafficGateReady = null): Upgrader
     {
         $http = new CurlHttpClient();
+        $signature = ReleaseSignature::shipped();
 
         return new Upgrader(
-            new GitHubReleaseSource($http),
+            new GitHubReleaseSource($http, GitHubReleaseSource::REPOSITORY, $signature->isRequired()),
             $http,
             new PackageVerifier(),
+            $signature,
             new ProcOpenRunner(),
             dirname(__DIR__),
             self::storageDir().'/upgrade',

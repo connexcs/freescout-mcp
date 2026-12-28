@@ -7,6 +7,7 @@ use Modules\McpServer\Tests\Support\FakeProcessRunner;
 use Modules\McpServer\Tests\Support\UpgradeFixtures;
 use Modules\McpServer\Upgrade\PackageVerifier;
 use Modules\McpServer\Upgrade\Release;
+use Modules\McpServer\Upgrade\ReleaseSignature;
 use Modules\McpServer\Upgrade\ReleaseSource;
 use Modules\McpServer\Upgrade\UpgradeException;
 use Modules\McpServer\Upgrade\UpgradeLock;
@@ -23,6 +24,7 @@ final class UpgraderTest extends TestCase
     private $runner;
     private $release;
     private $logLines = [];
+    private $trustedKeys = [];
 
     protected function setUp(): void
     {
@@ -72,6 +74,7 @@ final class UpgraderTest extends TestCase
             $source,
             $this->http,
             new PackageVerifier(),
+            new ReleaseSignature($this->trustedKeys),
             $this->runner,
             $this->module,
             $this->root.'/storage/app/mcpserver/upgrade',
@@ -379,6 +382,79 @@ final class UpgraderTest extends TestCase
         self::assertSame([], $this->runner->commands);
         self::assertFalse(UpgradeLock::isSwapping($this->root.'/storage/framework/mcpserver-upgrade.lock'));
         self::assertSame([], glob($this->root.'/storage/app/mcpserver/upgrade/*'));
+    }
+
+    /** Signs what is published for $release, or $signed when the signed bytes should differ. */
+    private function sign(Release $release, string $keyPair, ?string $signed = null): Release
+    {
+        $signature = sodium_crypto_sign_detached($signed ?? $this->http->responses[$release->zipUrl], sodium_crypto_sign_secretkey($keyPair));
+        $url = $release->zipUrl.'.sig';
+        $this->http->responses[$url] = base64_encode($signature)."\n";
+
+        return new Release($release->tag, $release->version, $release->zipUrl, $release->checksumUrl, $release->pageUrl, $release->notes, $url);
+    }
+
+    private function trust(string $keyPair): void
+    {
+        $this->trustedKeys[] = base64_encode(sodium_crypto_sign_publickey($keyPair));
+    }
+
+    private function assertUpgradeRejected(Release $release, string $message): void
+    {
+        try {
+            $this->upgrader()->upgrade($release, $this->log());
+            self::fail('Expected an UpgradeException.');
+        } catch (UpgradeException $e) {
+            self::assertStringContainsString($message, $e->getMessage());
+        }
+        self::assertSame('1.1.0', $this->installedVersionOnDisk());
+        self::assertFileExists($this->module.'/old-marker.txt');
+        self::assertNotContains('Package validated and unpacked.', $this->logLines);
+        self::assertSame([], $this->runner->commands);
+    }
+
+    public function testUpgradeAcceptsAReleaseSignedByATrustedKey(): void
+    {
+        $keyPair = sodium_crypto_sign_keypair();
+        $this->trust($keyPair);
+
+        $this->upgrader()->upgrade($this->sign($this->release, $keyPair), $this->log());
+
+        self::assertSame('1.2.0', $this->installedVersionOnDisk());
+        self::assertContains('Signature verified.', $this->logLines);
+    }
+
+    public function testUpgradeRejectsAReleaseSignedByAnotherKey(): void
+    {
+        $this->trust(sodium_crypto_sign_keypair());
+
+        $this->assertUpgradeRejected($this->sign($this->release, sodium_crypto_sign_keypair()), 'Signature mismatch');
+    }
+
+    public function testUpgradeRejectsATamperedArchiveEvenWithAMatchingChecksum(): void
+    {
+        $keyPair = sodium_crypto_sign_keypair();
+        $this->trust($keyPair);
+
+        // The published zip and checksum agree with each other; only the signature is for other bytes.
+        $this->assertUpgradeRejected($this->sign($this->release, $keyPair, 'the original archive'), 'Signature mismatch');
+        self::assertContains('Checksum verified.', $this->logLines);
+    }
+
+    public function testUpgradeRejectsAnUnsignedReleaseWhenAKeyIsTrusted(): void
+    {
+        $this->trust(sodium_crypto_sign_keypair());
+
+        $this->assertUpgradeRejected($this->release, 'not signed');
+    }
+
+    public function testUpgradeWithoutTrustedKeysSaysTheSignatureWasNotVerified(): void
+    {
+        $this->upgrader()->upgrade($this->release, $this->log());
+
+        self::assertSame('1.2.0', $this->installedVersionOnDisk());
+        self::assertStringContainsString('not signature-verified', implode("\n", $this->logLines));
+        self::assertNotContains('Signature verified.', $this->logLines);
     }
 
     public function testRefusesWhenNotNewer(): void

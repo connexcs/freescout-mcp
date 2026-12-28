@@ -15,11 +15,13 @@ final class GitHubReleaseSource implements ReleaseSource
 
     private $http;
     private $repository;
+    private $signatureRequired;
 
-    public function __construct(HttpClient $http, string $repository = self::REPOSITORY)
+    public function __construct(HttpClient $http, string $repository = self::REPOSITORY, bool $signatureRequired = false)
     {
         $this->http = $http;
         $this->repository = $repository;
+        $this->signatureRequired = $signatureRequired;
     }
 
     public function latest(): Release
@@ -76,7 +78,12 @@ final class GitHubReleaseSource implements ReleaseSource
 
         $zipName = 'McpServer-'.$version.'.zip';
         $prefix = 'https://github.com/'.$this->repository.'/releases/download/'.$tag.'/';
-        foreach ([$zipName, $zipName.'.sha256'] as $name) {
+        $signatureName = $zipName.'.sig';
+        $names = [$zipName, $zipName.'.sha256'];
+        if ($this->signatureRequired || isset($urls[$signatureName])) {
+            $names[] = $signatureName;
+        }
+        foreach ($names as $name) {
             if (!isset($urls[$name])) {
                 throw new UpgradeException('The release is missing the asset '.$name.'.');
             }
@@ -96,7 +103,8 @@ final class GitHubReleaseSource implements ReleaseSource
             $urls[$zipName],
             $urls[$zipName.'.sha256'],
             'https://github.com/'.$this->repository.'/releases/tag/'.$tag,
-            $notes
+            $notes,
+            $urls[$signatureName] ?? null
         );
     }
 }

@@ -101,3 +101,13 @@ Scope-denied mutation attempts are recorded as `denied` with `insufficient_scope
 ## Data retention
 
 Expired OAuth data, unused dynamically registered clients, and completed idempotency rows stay in the database until an operator runs `php artisan mcpserver:prune`; schedule it as described in [Pruning old data](configuration.md#pruning-old-data). Token families are removed only as a whole, so refresh-token reuse detection keeps working for every live connection. Audit rows are kept forever unless `MCP_SERVER_RETENTION_AUDIT_DAYS` is set.
+
+## Release authenticity
+
+`mcpserver:upgrade` and **Update Now** check each release before unpacking it:
+
+- The SHA-256 file is hosted in the same GitHub release as the ZIP. It detects a corrupted download, not a malicious release.
+- The Ed25519 signature covers the exact bytes of the ZIP and must match a public key in `Upgrade/release-signing-keys.php` of the installed version. When that list has a key, a missing or invalid signature, or a missing PHP `sodium` extension, stops the update before extraction.
+- When the list is empty, only the checksum is verified and the update log says the release was not signature-verified. Anyone able to publish release assets could then run code on installations that update.
+
+A signature does not protect against theft of the signing key, a malicious change merged and released by the maintainers, or a compromised release build, because the workflow signs what it built. The first installation, manual upgrades, and the update that first introduces a key are not covered by the updater's signature check. An attacker who controls releases can also withhold updates. See [Release signing](release.md#release-signing) for key handling.
