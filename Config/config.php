@@ -9,7 +9,7 @@ return [
     'upgrade_traffic_gate_ready' => filter_var(env('MCP_SERVER_UPGRADE_TRAFFIC_GATE_READY', false), FILTER_VALIDATE_BOOLEAN),
     'server_name' => 'freescout-mcp',
     'server_title' => 'FreeScout MCP Server',
-    'server_version' => '1.1.0',
+    'server_version' => '1.2.0',
     'allowed_hosts' => array_values(array_unique(array_filter(array_map(
         'trim',
         explode(',', $appHost.','.env('MCP_SERVER_ALLOWED_HOSTS', ''))
